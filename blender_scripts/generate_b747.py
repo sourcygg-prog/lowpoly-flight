@@ -1,0 +1,331 @@
+"""
+Boeing 747-400 - procedural low-poly model.
+
+Run:  blender -b -P blender_scripts/generate_b747.py
+Out:  public/models/b747.glb
+
+Blender frame: +Y nose, +X right wing, +Z up, origin = centre of mass.
+Approx. real dimensions: length 70.7 m, span 64.4 m (incl. winglets), height 19.4 m.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import math  # noqa: E402
+from mathutils import Vector  # noqa: E402
+import common as C  # noqa: E402
+
+GROUND_Z = -5.60  # wheel contact plane with gear extended
+
+
+def mats():
+    return dict(
+        white=C.material("B747_White", "#E6E9EB", roughness=0.40, metallic=0.05),
+        belly=C.material("B747_Belly", "#B3B9BF", roughness=0.45, metallic=0.15),
+        navy=C.material("B747_Navy", "#2F4563", roughness=0.45, metallic=0.10),
+        wing=C.material("B747_Wing", "#A7ADB3", roughness=0.50, metallic=0.30),
+        flap=C.material("B747_Flap", "#9CA3AA", roughness=0.50, metallic=0.30),
+        engine=C.material("B747_Engine", "#8D949B", roughness=0.32, metallic=0.70),
+        lip=C.material("B747_Lip", "#CBD0D5", roughness=0.18, metallic=0.90),
+        dark=C.material("B747_EngineDark", "#1B1D1F", roughness=0.80),
+        exhaust=C.material("B747_Exhaust", "#4A4744", roughness=0.50, metallic=0.60),
+        fan=C.material("B747_Fan", "#767D84", roughness=0.35, metallic=0.70),
+        spinner=C.material("B747_Spinner", "#C4C9CE", roughness=0.30, metallic=0.60),
+        glass=C.material("B747_Glass", "#1A222A", roughness=0.15, metallic=0.40),
+        gear=C.material("Gear_Strut", "#C9CDD1", roughness=0.45, metallic=0.25),
+        tire=C.material("Gear_Tire", "#1D1E20", roughness=0.92),
+        nav_r=C.material("Nav_Red", "#EF4444", emission="#EF4444", emission_strength=3.0),
+        nav_g=C.material("Nav_Green", "#22C55E", emission="#22C55E", emission_strength=3.0),
+        nav_w=C.material("Nav_White", "#E8ECEF", emission="#E8ECEF", emission_strength=3.0),
+    )
+
+
+# ------------------------------------------------------------------ wing geometry
+TAN_LE = math.tan(math.radians(40.0))
+DIHEDRAL = math.tan(math.radians(7.0))
+ROOT_X, KINK_X, TIP_X = 2.0, 21.5, 32.0
+ROOT_LE_Y = 9.5
+
+
+def wing_le_y(x):
+    return ROOT_LE_Y - (x - ROOT_X) * TAN_LE
+
+
+def wing_z(x):
+    return -2.2 + (x - ROOT_X) * DIHEDRAL
+
+
+TAN_TE_IN = math.tan(math.radians(19.0))
+TE_ROOT = -7.0
+TE_KINK = TE_ROOT - (KINK_X - ROOT_X) * TAN_TE_IN
+TE_TIP = -19.67
+
+
+def wing_te_y(x):
+    if x <= KINK_X:
+        return TE_ROOT - (x - ROOT_X) * TAN_TE_IN
+    f = (x - KINK_X) / (TIP_X - KINK_X)
+    return TE_KINK + (TE_TIP - TE_KINK) * f
+
+
+def wing_station(x):
+    le_y = wing_le_y(x)
+    chord = le_y - wing_te_y(x)
+    # thickness: 13 % at root -> 9 % at kink -> 8 % at tip
+    if x <= KINK_X:
+        tc = 0.13 + (0.09 - 0.13) * (x - ROOT_X) / (KINK_X - ROOT_X)
+    else:
+        tc = 0.09 + (0.08 - 0.09) * (x - KINK_X) / (TIP_X - KINK_X)
+    tdir = Vector((-DIHEDRAL, 0, 1)).normalized()
+    return C.Station((x, le_y, wing_z(x)), (0, -chord, 0), tdir, chord * tc * 0.5)
+
+
+def mirror(st, left):
+    return C.mirror_station(st) if left else st
+
+
+def build():
+    C.reset_scene()
+    M = mats()
+    body = C.MeshBuilder()
+    deco = C.MeshBuilder()  # thin decals (windows, cheat line), explicit winding
+
+    # ================================================================ fuselage
+    n = 16
+    R = 3.25
+    spec = [  # y, zc, hw, ht, hb
+        (32.60, -0.70, 0.95, 0.95, 0.85),
+        (31.40, -0.45, 1.85, 1.95, 1.75),
+        (29.60, -0.20, 2.65, 2.95, 2.55),
+        (27.40, -0.05, 3.10, 3.90, 3.00),
+        (24.60, 0.00, R, 4.70, 3.20),
+        (12.00, 0.00, R, 4.75, R),
+        (7.00, 0.00, R, 4.45, R),
+        (4.00, 0.00, R, 3.85, R),
+        (1.50, 0.00, R, 3.35, R),
+        (-1.00, 0.00, R, R, R),
+        (-12.0, 0.00, R, R, R),
+        (-20.0, 0.00, R, R, R),
+        (-24.5, 0.25, 3.15, 3.05, 2.95),
+        (-29.0, 0.90, 2.60, 2.40, 1.90),
+        (-33.0, 1.55, 1.75, 1.60, 1.00),
+        (-36.2, 2.05, 0.85, 0.75, 0.45),
+        (-37.6, 2.20, 0.35, 0.30, 0.25),
+    ]
+    rings = [C.ring(y, zc, hw, ht, hb, n) for (y, zc, hw, ht, hb) in spec]
+    f_start = len(body.faces)
+    body.loft([Vector((0, 33.25, -0.75))] + rings, M["white"])
+    # two-tone: grey belly below the cheat line
+    belly_i = body._mi(M["belly"])
+    for fi in range(f_start, len(body.faces)):
+        zc = sum(body.verts[v].z for v in body.faces[fi]) / len(body.faces[fi])
+        yc = sum(body.verts[v].y for v in body.faces[fi]) / len(body.faces[fi])
+        ring_z = 0.0 if yc > -24 else (yc + 24) * -0.14
+        if zc < ring_z - 1.05:
+            body.face_mat[fi] = belly_i
+
+    # side decals: k index of ring faces (face k spans vertex k..k+1, centred at k*22.5+22.5 deg)
+    def face_quads(k, i0, i1):
+        for i in range(i0, i1):
+            a, b = rings[i], rings[i + 1]
+            yield a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]
+
+    # vertex angles are 11.25 + 22.5 k; face k is centred at 22.5 (k + 1) degrees
+    k_side_r, k_side_l = n - 1, 7          # centred at 0 deg / 180 deg (mid height)
+    k_win_r, k_win_l = 0, 6                 # centred at 22.5 / 157.5 deg
+    for k in (k_side_r, k_side_l):
+        for A, B, Cc, D in face_quads(k, 4, 13):
+            s0, s1 = (0.18, 0.42) if k == k_side_r else (0.58, 0.82)
+            C.quad_overlay(deco, A, B, Cc, D, s0, s1, 0.0, 1.0, 0.025, M["navy"])
+    for k in (k_win_r, k_win_l):
+        for A, B, Cc, D in face_quads(k, 4, 12):
+            s0, s1 = (0.40, 0.64) if k == k_win_r else (0.36, 0.60)
+            C.quad_overlay(deco, A, B, Cc, D, s0, s1, 0.0, 1.0, 0.025, M["glass"])
+    # upper-deck windows (hump sides, face centred at ~45 / 135 deg)
+    for k in (1, 5):
+        for A, B, Cc, D in face_quads(k, 4, 6):
+            C.quad_overlay(deco, A, B, Cc, D, 0.30, 0.55, 0.0, 1.0, 0.025, M["glass"])
+    # cockpit windscreen: front slope between stations 29.6 and 27.4 (index 2 -> 3)
+    for k in (2, 3, 4):
+        for A, B, Cc, D in face_quads(k, 2, 3):
+            C.quad_overlay(deco, A, B, Cc, D, 0.05, 0.95, 0.35, 0.72, 0.03, M["glass"])
+
+    # ================================================================ wings
+    flap_x = (3.4, 21.3)
+    ail_x = (22.5, 30.5)
+    HC = 0.72
+    for left in (False, True):
+        sx = -1 if left else 1
+        root, kink, tip = (mirror(wing_station(x), left) for x in (ROOT_X, KINK_X, TIP_X))
+        C.panel(body, [root, kink, tip], 0.0, HC, M["wing"])
+        for xa, xb in ((ROOT_X, flap_x[0]), (flap_x[1], KINK_X), (KINK_X, ail_x[0]), (ail_x[1], TIP_X)):
+            C.panel(body, [mirror(wing_station(xa), left), mirror(wing_station(xb), left)], HC, 1.0, M["wing"])
+
+        # winglet (canted 25 deg outboard)
+        cant = math.radians(25.0)
+        span = Vector((sx * math.sin(cant), 0, math.cos(cant)))
+        tdir = Vector((sx * math.cos(cant), 0, -math.sin(cant)))
+        wl_root = C.Station((sx * (TIP_X - 0.1), wing_le_y(TIP_X) - 0.25, wing_z(TIP_X) + 0.05),
+                            (0, -3.5, 0), tdir, 0.13)
+        wl_tip_le = wl_root.le + span * 1.95 + Vector((0, -2.6, 0))
+        wl_tip = C.Station(wl_tip_le, (0, -1.25, 0), tdir, 0.05)
+        C.panel(body, [wl_root, wl_tip], 0.0, 1.0, M["navy"])
+
+        # flap-track fairings (canoes)
+        for fx in (8.0, 15.0, 25.0):
+            x = sx * fx
+            te = wing_te_y(fx)
+            z = wing_z(fx) - wing_station(fx).t * 0.6
+            can = [
+                Vector((x, te + 4.2, z + 0.05)),
+                C.ring(te + 1.8, z - 0.30, 0.28, 0.32, 0.38, 6, xc=x),
+                C.ring(te - 0.6, z - 0.25, 0.24, 0.28, 0.32, 6, xc=x),
+                Vector((x, te - 2.6, z - 0.05)),
+            ]
+            body.loft(can, M["wing"])
+
+        # nav lights
+        body.box((sx * (TIP_X + 0.05), wing_le_y(TIP_X) - 1.2, wing_z(TIP_X)), (0.16, 0.35, 0.14),
+                 M["nav_g"] if sx > 0 else M["nav_r"])
+
+    # ================================================================ engines
+    engines = []  # (index, x, y_front, z_centre)
+    for idx, x in ((1, -21.0), (2, -11.8), (3, 11.8), (4, 21.0)):
+        ax = abs(x)
+        y_le = wing_le_y(ax)
+        zc = wing_z(ax) - (2.0 if ax < 15 else 1.95)
+        y_f = y_le + (4.6 if ax < 15 else 4.3)
+        engines.append((idx, x, y_f, zc))
+        o = Vector((x, y_f, zc))
+        prof = [
+            (0.0, -0.95), (1.10, -0.95), (1.12, -0.12), (1.28, 0.0), (1.40, -0.50),
+            (1.42, -2.60), (1.32, -5.00), (1.08, -6.60), (0.80, -6.65), (0.62, -8.20), (0.0, -9.20),
+        ]
+        prof = [(r, -d) for (r, d) in prof]  # offsets measured backwards along -Y
+        segs = [M["dark"], M["dark"], M["lip"], M["engine"], M["engine"], M["engine"], M["engine"],
+                M["dark"], M["exhaust"], M["exhaust"]]
+        C.lathe(body, o, Vector((0, -1, 0)), prof, 16, segs)
+        # pylon
+        top_z = wing_z(ax) - wing_station(ax).t * 0.4
+        pyl_b = [Vector((x + dx, y, zc + 1.15)) for dx, y in
+                 ((-0.28, y_f - 1.4), (0.28, y_f - 1.4), (0.28, y_f - 6.6), (-0.28, y_f - 6.6))]
+        pyl_t = [Vector((x + dx, y, top_z)) for dx, y in
+                 ((-0.24, y_le - 0.2), (0.24, y_le - 0.2), (0.24, y_le - 7.8), (-0.24, y_le - 7.8))]
+        body.loft([pyl_b, pyl_t], M["engine"])
+
+    # ================================================================ tail
+    def fin_station(z):
+        root = C.Station((0, -23.2, 2.6), (0, -11.5, 0), (1, 0, 0), 0.58)
+        tip = C.Station((0, -34.4, 13.8), (0, -3.6, 0), (1, 0, 0), 0.18)
+        return root.lerp(tip, (z - 2.6) / (13.8 - 2.6))
+
+    rud_z = (3.6, 13.2)
+    fin_mats = M["navy"]
+    C.panel(body, [fin_station(2.6), fin_station(13.8)], 0.0, 0.70, fin_mats)
+    for za, zb in ((2.6, rud_z[0]), (rud_z[1], 13.8)):
+        C.panel(body, [fin_station(za), fin_station(zb)], 0.70, 1.0, fin_mats)
+    body.box((0, -37.8, 2.25), (0.16, 0.3, 0.16), M["nav_w"])
+
+    def stab_station(x, left):
+        root = C.Station((1.0, -27.2, 1.30), (0, -9.8, 0), Vector((-DIHEDRAL, 0, 1)).normalized(), 0.45)
+        tip = C.Station((11.0, -27.2 - 10.0 * TAN_LE, 1.30 + 10.0 * DIHEDRAL), (0, -2.8, 0),
+                        Vector((-DIHEDRAL, 0, 1)).normalized(), 0.13)
+        st = root.lerp(tip, (x - 1.0) / 10.0)
+        return C.mirror_station(st) if left else st
+
+    elev_x = (2.3, 10.6)
+    EHC = 0.70
+    for left in (False, True):
+        C.panel(body, [stab_station(1.0, left), stab_station(11.0, left)], 0.0, EHC, M["white"])
+        for xa, xb in ((1.0, elev_x[0]), (elev_x[1], 11.0)):
+            C.panel(body, [stab_station(xa, left), stab_station(xb, left)], EHC, 1.0, M["white"])
+
+    body.build("body")
+    deco.build("body_decals", recalc=False)
+
+    # ================================================================ moving surfaces
+    for left, sfx in ((True, "l"), (False, "r")):
+        for name, (xa, xb), mat in (("aileron", ail_x, M["flap"]), ("flap", flap_x, M["flap"])):
+            sa, sb = mirror(wing_station(xa), left), mirror(wing_station(xb), left)
+            up = Vector((0, 0, 1))
+            frame = C.hinge_frame(sa, sb, HC, up_hint=up)
+            b = C.MeshBuilder()
+            C.panel(b, [sa, sb], HC, 1.0, mat)
+            b.build(f"{name}_{sfx}", frame)
+        sa, sb = stab_station(elev_x[0], left), stab_station(elev_x[1], left)
+        frame = C.hinge_frame(sa, sb, EHC, up_hint=Vector((0, 0, 1)))
+        b = C.MeshBuilder()
+        C.panel(b, [sa, sb], EHC, 1.0, M["white"])
+        b.build(f"elevator_{sfx}", frame)
+
+    sa, sb = fin_station(rud_z[0]), fin_station(rud_z[1])
+    frame = C.hinge_frame(sa, sb, 0.70, up_hint=Vector((1, 0, 0)), axis_sign_ref=Vector((0, 0, 1)))
+    b = C.MeshBuilder()
+    C.panel(b, [sa, sb], 0.70, 1.0, M["navy"])
+    b.build("rudder", frame)
+
+    # ================================================================ fans
+    for idx, x, y_f, zc in engines:
+        centre = Vector((x, y_f - 0.80, zc))
+        b = C.MeshBuilder()
+        # spinner cone pointing forward
+        C.lathe(b, centre, Vector((0, 1, 0)), [(0.0, -0.10), (0.36, -0.10), (0.30, 0.20), (0.0, 0.52)], 10,
+                [M["spinner"], M["spinner"], M["spinner"]])
+        blades = 14
+        for k in range(blades):
+            a = 2 * math.pi * k / blades
+            radial = Vector((math.cos(a), 0, math.sin(a)))
+            tangent = Vector((-math.sin(a), 0, math.cos(a)))
+            fwd = Vector((0, 1, 0))
+            twist = math.radians(38.0)
+            chord_dir = (fwd * math.cos(twist) + tangent * math.sin(twist)).normalized()
+            thick_dir = chord_dir.cross(radial).normalized()
+            r0, r1, ch, th = 0.30, 1.07, 0.34, 0.035
+            pts = []
+            for r in (r0, r1):
+                c = centre + radial * r
+                pts.append([c + chord_dir * (ch / 2) + thick_dir * th, c - chord_dir * (ch / 2) + thick_dir * th,
+                            c - chord_dir * (ch / 2) - thick_dir * th, c + chord_dir * (ch / 2) - thick_dir * th])
+            b.loft(pts, M["fan"])
+        frame = C.frame_from_axes(centre, Vector((0, 1, 0)), Vector((0, 0, 1)))
+        b.build(f"fan_{idx}", frame)
+
+    # ================================================================ landing gear
+    def bogie(b, x, y, axle_z, wheel_r, wheel_w, rows, track):
+        b.box((x, y, axle_z + 0.05), (0.30, (rows - 1) * 1.56 + 0.5 if rows > 1 else 0.4, 0.26), M["gear"])
+        for row in range(rows):
+            yy = y + (row - (rows - 1) / 2) * 1.56
+            for dx in (-track, track):
+                C.wheel(b, (x + dx, yy, axle_z), wheel_r, wheel_w, M["tire"], M["gear"], sides=10)
+            b.box((x, yy, axle_z), (track * 2 - wheel_w, 0.16, 0.16), M["gear"])
+
+    wheel_r = 0.62
+    axle_z = GROUND_Z + wheel_r
+    # nose gear: twin wheels, folds forward
+    b = C.MeshBuilder()
+    pivot = Vector((0, 25.8, -2.6))
+    b.cylinder(pivot, (0, 25.8, axle_z + 0.3), 0.16, 0.13, 8, M["gear"])
+    bogie(b, 0.0, 25.8, axle_z, wheel_r, 0.42, 1, 0.34)
+    b.build("gear_front", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))))
+
+    # main gear: body + wing bogie per side, both hinged on the same lateral axis
+    y_g = -3.6
+    for side, sfx in ((-1, "l"), (1, "r")):
+        b = C.MeshBuilder()
+        pivot = Vector((3.45 * side, y_g, -2.45))
+        for gx in (1.9, 5.0):
+            x = gx * side
+            b.cylinder((x, y_g, -2.45), (x, y_g, axle_z + 0.15), 0.22, 0.18, 8, M["gear"])
+            bogie(b, x, y_g, axle_z, wheel_r, 0.44, 2, 0.62)
+        b.build(f"gear_main_{sfx}", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))))
+
+    C.empty("cam_cockpit", (0.0, 28.5, 2.55))
+
+    path = C.export_glb("b747.glb")
+    print(f"[b747] tris={C.count_tris()} -> {path}")
+
+
+if __name__ == "__main__":
+    build()

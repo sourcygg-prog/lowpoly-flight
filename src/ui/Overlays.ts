@@ -1,0 +1,120 @@
+import { Txt, el, isolate, onTap, toggleClass } from './dom';
+
+export class LoadingScreen {
+  readonly root: HTMLElement;
+  private readonly bar: HTMLElement;
+  private readonly pct: Txt;
+  private readonly err: HTMLElement;
+
+  constructor(parent: HTMLElement) {
+    this.root = el('div', 'loading', parent);
+    el('div', 'label', this.root, 'LOADING WORLD');
+    const bar = el('div', 'bar', this.root);
+    this.bar = el('div', '', bar);
+    this.pct = new Txt(el('div', 'num', this.root, '0%'));
+    this.err = el('div', 'error-text hidden', this.root);
+  }
+
+  progress(f: number): void {
+    const p = Math.round(Math.min(1, Math.max(0, f)) * 100);
+    this.bar.style.width = `${p}%`;
+    this.pct.set(`${p}%`);
+  }
+
+  error(msg: string): void {
+    this.err.textContent = msg;
+    toggleClass(this.err, 'hidden', false);
+  }
+
+  hide(): void {
+    this.root.remove();
+  }
+}
+
+export class StartDialog {
+  readonly root: HTMLElement;
+  private readonly aircraft: Txt;
+  private readonly airport: Txt;
+
+  constructor(parent: HTMLElement, onStart: () => void) {
+    this.root = el('div', 'scrim', parent);
+    isolate(this.root);
+    const dlg = el('div', 'dialog', this.root);
+    dlg.style.width = 'min(440px, 100%)';
+    const head = el('header', '', dlg);
+    el('span', 'title', head, 'PREFLIGHT');
+    const body = el('div', 'body', dlg);
+    const meta = el('div', 'start-meta', body);
+    el('span', 'label', meta, 'AIRCRAFT');
+    this.aircraft = new Txt(el('span', 'num', meta, ''));
+    el('span', 'label', meta, 'DEPARTURE');
+    this.airport = new Txt(el('span', 'num', meta, ''));
+    el('span', 'label', meta, 'STATUS');
+    el('span', 'num', meta, 'ENGINE OFF, BRAKES FREE');
+    const steps = el('div', 'start-meta', body);
+    for (const [k, v] of [
+      ['I', 'START ENGINE'],
+      ['SHIFT', 'THROTTLE UP'],
+      ['S / DOWN', 'ROTATE'],
+      ['G', 'GEAR UP'],
+    ]) {
+      el('span', 'num', steps, k);
+      el('span', 'label', steps, v);
+    }
+    const foot = el('footer', '', dlg);
+    el('span', 'label', foot, 'TAP OR PRESS ENTER');
+    const go = el('button', 'btn small primary', foot, 'START');
+    go.type = 'button';
+    onTap(go, onStart);
+    const key = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+        e.preventDefault();
+        window.removeEventListener('keydown', key);
+        onStart();
+      }
+    };
+    window.addEventListener('keydown', key);
+  }
+
+  set(aircraft: string, airport: string): void {
+    this.aircraft.set(aircraft);
+    this.airport.set(airport);
+  }
+
+  hide(): void {
+    this.root.remove();
+  }
+}
+
+export class CrashDialog {
+  readonly root: HTMLElement;
+  private readonly reason: Txt;
+
+  constructor(parent: HTMLElement, onReset: () => void) {
+    this.root = el('div', 'scrim hidden', parent);
+    this.root.style.background = 'rgba(17, 19, 21, 0.35)';
+    isolate(this.root);
+    const dlg = el('div', 'dialog', this.root);
+    dlg.style.width = 'min(400px, 100%)';
+    dlg.style.borderColor = '#EF4444';
+    const head = el('header', '', dlg);
+    const t = el('span', 'title', head, 'CRASH');
+    t.style.color = '#EF4444';
+    const body = el('div', 'body', dlg);
+    this.reason = new Txt(el('div', 'num', body, ''));
+    const foot = el('footer', '', dlg);
+    el('span', 'label', foot, 'R');
+    const reset = el('button', 'btn small primary', foot, 'RESET');
+    reset.type = 'button';
+    onTap(reset, onReset);
+  }
+
+  show(reason: string): void {
+    this.reason.set(reason);
+    toggleClass(this.root, 'hidden', false);
+  }
+
+  hide(): void {
+    toggleClass(this.root, 'hidden', true);
+  }
+}
