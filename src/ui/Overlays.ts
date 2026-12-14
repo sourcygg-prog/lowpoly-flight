@@ -35,6 +35,8 @@ export class StartDialog {
   readonly root: HTMLElement;
   private readonly aircraft: Txt;
   private readonly airport: Txt;
+  private readonly status: Txt;
+  private readonly credit: HTMLElement;
 
   constructor(parent: HTMLElement, onStart: () => void) {
     this.root = el('div', 'scrim', parent);
@@ -50,7 +52,7 @@ export class StartDialog {
     el('span', 'label', meta, 'DEPARTURE');
     this.airport = new Txt(el('span', 'num', meta, ''));
     el('span', 'label', meta, 'STATUS');
-    el('span', 'num', meta, 'ENGINE OFF, BRAKES FREE');
+    this.status = new Txt(el('span', 'num', meta, ''));
     const steps = el('div', 'start-meta', body);
     for (const [k, v] of [
       ['I', 'START ENGINE'],
@@ -61,6 +63,7 @@ export class StartDialog {
       el('span', 'num', steps, k);
       el('span', 'label', steps, v);
     }
+    this.credit = el('p', 'credit', body, '');
     const foot = el('footer', '', dlg);
     el('span', 'label', foot, 'TAP OR PRESS ENTER');
     const go = el('button', 'btn small primary', foot, 'START');
@@ -76,9 +79,11 @@ export class StartDialog {
     window.addEventListener('keydown', key);
   }
 
-  set(aircraft: string, airport: string): void {
+  set(aircraft: string, airport: string, credit = '', status = 'ENGINE OFF, BRAKES FREE'): void {
     this.aircraft.set(aircraft);
     this.airport.set(airport);
+    this.status.set(status);
+    this.credit.textContent = credit;
   }
 
   hide(): void {

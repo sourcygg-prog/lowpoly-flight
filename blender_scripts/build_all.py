@@ -27,9 +27,11 @@ REQUIRED_NODES = {
     "b747.glb": ["aileron_l", "aileron_r", "elevator_l", "elevator_r", "rudder", "flap_l", "flap_r",
                  "gear_front", "gear_main_l", "gear_main_r", "fan_1", "fan_2", "fan_3", "fan_4",
                  "cam_cockpit"],
-    "world_map.glb": ["Terrain", "Water", "Pavement", "Markings", "RunwayLights", "Buildings", "Trees"],
+    "world_map.glb": ["Terrain_Coarse", "Terrain_Fine", "Skirt", "Pavement", "Markings", "RunwayLights"],
 }
-TRI_BUDGET = {"f15e.glb": 6000, "b747.glb": 6000, "world_map.glb": 60000}
+TRI_BUDGET = {"f15e.glb": 6000, "b747.glb": 6000, "world_map.glb": 110000}
+# produced by osm_extract.py (needs the OSM extract, not Blender) and committed
+DATA_FILES = ["ground_near.jpg", "ground_far.jpg", "water_mask.png", "buildings.bin", "buildings.json"]
 AIRPORT_KEYS = ["id", "name", "position", "headingDeg", "runwayLength", "runwayWidth", "elevation"]
 
 
@@ -78,19 +80,21 @@ def validate():
     with open(ap_path) as f:
         airports = json.load(f)
     bad = [a.get("id") for a in airports if any(k not in a for k in AIRPORT_KEYS)]
-    if len(airports) != 5 or bad:
-        ok = False
-    print(f"[validate] airports.json    {'ok' if len(airports) == 5 and not bad else 'FAIL'}  "
-          f"{[a['id'] for a in airports]}")
+    good = len(airports) >= 3 and not bad and all(a.get("runways") for a in airports)
+    ok = ok and good
+    print(f"[validate] airports.json    {'ok' if good else 'FAIL'}  {[a['id'] for a in airports]}")
 
     with open(os.path.join(C.MODELS_DIR, "terrain.json")) as f:
         meta = json.load(f)
     hpath = os.path.join(C.MODELS_DIR, meta["heightFile"])
-    expect = meta["resolution"] ** 2 * 4
+    expect = ((meta["coarse"]["cells"] + 1) ** 2 + (meta["fine"]["cells"] + 1) ** 2) * 4
     size = os.path.getsize(hpath) if os.path.isfile(hpath) else -1
     good = size == expect
     ok = ok and good
     print(f"[validate] terrain_height   {'ok' if good else 'FAIL'}  {size} bytes (expected {expect})")
+    missing = [n for n in DATA_FILES if not os.path.isfile(os.path.join(C.MODELS_DIR, n))]
+    ok = ok and not missing
+    print(f"[validate] osm data files   {'ok' if not missing else 'MISSING ' + str(missing)}")
     return ok
 
 

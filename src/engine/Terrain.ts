@@ -1,68 +1,62 @@
 import type { Vector3 } from 'three';
 
-export interface Lake {
-  x: number;
-  z: number;
-  radius: number;
-  level: number;
+export interface GridMeta {
+  /** Blender (x east, y north) of the grid's south-west corner. */
+  origin: [number, number];
+  cells: number;
+  cellSize: number;
 }
 
-export interface River {
-  halfWidth: number;
-  /** [x, waterLevel, z] in three.js world coordinates */
-  points: [number, number, number][];
+export interface AreaMeta {
+  file: string;
+  origin: [number, number];
+  size: number;
 }
 
 export interface TerrainMeta {
+  version: number;
   size: number;
-  cells: number;
-  resolution: number;
-  cellSize: number;
-  originBlender: [number, number];
+  half: number;
+  coarse: GridMeta;
+  fine: GridMeta & { size: number };
   heightFile: string;
-  seaLevel: number;
-  seabed: number;
-  lakes: Lake[];
-  rivers: River[];
+  edgeLevel: number;
+  textures: { near: AreaMeta; far: AreaMeta };
+  waterMask: AreaMeta;
+  buildings: { index: string; data: string };
+  city: { name: string; centroid: [number, number] };
+  attribution: string;
 }
 
-/**
- * Height field exported by generate_map.py. Sampling uses exactly the same
- * triangle split as the rendered mesh, so the physics ground equals the visual ground.
- *
- * Blender (x, y) maps to three.js (x, -z).
- */
-export class Terrain {
-  readonly meta: TerrainMeta;
-  private readonly h: Float32Array;
+/** One regular height grid; cells split along the (i,j)-(i+1,j+1) diagonal. */
+class HeightGrid {
+  readonly ox: number;
+  readonly oy: number;
+  readonly n: number;
+  readonly cell: number;
+  readonly size: number;
   private readonly res: number;
-  private readonly cell: number;
-  private readonly ox: number;
-  private readonly oy: number;
+  private readonly h: Float32Array;
 
-  constructor(meta: TerrainMeta, heights: Float32Array) {
-    if (heights.length !== meta.resolution * meta.resolution) {
-      throw new Error(`terrain: expected ${meta.resolution ** 2} samples, got ${heights.length}`);
-    }
-    this.meta = meta;
-    this.h = heights;
-    this.res = meta.resolution;
-    this.cell = meta.cellSize;
-    this.ox = meta.originBlender[0];
-    this.oy = meta.originBlender[1];
+  constructor(m: GridMeta, h: Float32Array) {
+    this.ox = m.origin[0];
+    this.oy = m.origin[1];
+    this.n = m.cells;
+    this.cell = m.cellSize;
+    this.size = m.cells * m.cellSize;
+    this.res = m.cells + 1;
+    this.h = h;
   }
 
-  /** Terrain height at three.js world (x, z). Optionally writes the surface normal. */
-  height(x: number, z: number, normal?: Vector3): number {
-    const fx = (x - this.ox) / this.cell;
-    const fy = (-z - this.oy) / this.cell;
-    const n = this.meta.cells;
-    if (!(fx >= 0 && fy >= 0 && fx < n && fy < n)) {
-      normal?.set(0, 1, 0);
-      return this.meta.seabed;
-    }
-    const i = Math.floor(fx);
-    const j = Math.floor(fy);
+  contains(bx: number, by: number): boolean {
+    return bx >= this.ox && by >= this.oy && bx < this.ox + this.size && by < this.oy + this.size;
+  }
+
+  height(bx: number, by: number, normal?: Vector3): number {
+    const fx = (bx - this.ox) / this.cell;
+    const fy = (by - this.oy) / this.cell;
+    const i = Math.min(Math.max(Math.floor(fx), 0), this.n - 1);
+    const j = Math.min(Math.max(Math.floor(fy), 0), this.n - 1);
     const tx = fx - i;
     const ty = fy - j;
     const r = this.res;
@@ -86,5 +80,43 @@ export class Terrain {
     // Blender normal (-dh/dx, -dh/dy, 1) -> three (x, z, -y)
     normal?.set(-dx, 1, dy).normalize();
     return height;
+  }
+}
+
+/**
+ * Height field exported by generate_map.py: a coarse grid over the whole map and a
+ * fine grid around the city. Sampling uses the same triangles as the rendered meshes,
+ * so the physics ground equals the visual ground.
+ *
+ * Blender (x, y) maps to three.js (x, -z).
+ */
+export class Terrain {
+  readonly meta: TerrainMeta;
+  private readonly coarse: HeightGrid;
+  private readonly fine: HeightGrid;
+
+  constructor(meta: TerrainMeta, heights: Float32Array) {
+    const nc = (meta.coarse.cells + 1) ** 2;
+    const nf = (meta.fine.cells + 1) ** 2;
+    if (heights.length !== nc + nf) {
+      throw new Error(`terrain: expected ${nc + nf} samples, got ${heights.length}`);
+    }
+    this.meta = meta;
+    this.coarse = new HeightGrid(meta.coarse, heights.subarray(0, nc));
+    this.fine = new HeightGrid(meta.fine, heights.subarray(nc));
+  }
+
+  /** Terrain height at three.js world (x, z). Optionally writes the surface normal. */
+  height(x: number, z: number, normal?: Vector3): number {
+    const bx = x;
+    const by = -z;
+    if (this.fine.contains(bx, by)) return this.fine.height(bx, by, normal);
+    if (this.coarse.contains(bx, by)) return this.coarse.height(bx, by, normal);
+    normal?.set(0, 1, 0);
+    return this.meta.edgeLevel - 0.3;
+  }
+
+  inside(x: number, z: number): boolean {
+    return this.coarse.contains(x, -z);
   }
 }

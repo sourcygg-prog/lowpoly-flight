@@ -1,0 +1,18 @@
+{
+ "source": "Mapzen/Tilezen Terrain Tiles (terrarium) on AWS Open Data; SRTM (NASA) in this region",
+ "lat0": 51.47,
+ "lon0": 7.19,
+ "half": 36000.0,
+ "coarse": {
+  "cells": 120,
+  "cellSize": 600.0
+ },
+ "fine": {
+  "x0": -19800.0,
+  "y0": -2400.0,
+  "size": 24000.0,
+  "cells": 160,
+  "cellSize": 150.0
+ },
+ "layout": "float32 LE; coarse (cells+1)^2 rows south->north, then fine (cells+1)^2"
+}

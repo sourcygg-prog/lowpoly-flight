@@ -837,3 +837,11 @@ body {
     top: calc(50% + 110px);
   }
 }
+
+/* data attribution (OpenStreetMap ODbL requires it to be visible) */
+.credit {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--label);
+}

@@ -60,9 +60,9 @@ export class Menu {
     return this.open_;
   }
 
-  open(s: SettingsData, airports: Airport[]): void {
+  open(s: SettingsData, airports: Airport[], city = '', credit = ''): void {
     this.open_ = true;
-    this.render(s, airports);
+    this.render(s, airports, city, credit);
     toggleClass(this.root, 'hidden', false);
   }
 
@@ -71,7 +71,7 @@ export class Menu {
     toggleClass(this.root, 'hidden', true);
   }
 
-  private render(s: SettingsData, airports: Airport[]): void {
+  private render(s: SettingsData, airports: Airport[], city: string, credit: string): void {
     const b = this.body;
     b.replaceChildren();
 
@@ -95,6 +95,15 @@ export class Menu {
       el('span', 'num meta', row, `${Math.round(ap.runwayLength)} M`);
       el('span', 'num meta', row, `${Math.round(ap.elevation * M_TO_FT)} FT`);
       onTap(row, () => this.h.airport(ap.id));
+    }
+    if (city) {
+      const row = el('div', `airport-row${s.airportId === 'AIR' ? ' sel' : ''}`, list);
+      el('span', 'num id', row, 'AIR');
+      el('span', 'name', row, `${city} air start`);
+      el('span', 'num meta', row, '');
+      el('span', 'num meta', row, '');
+      el('span', 'num meta', row, '1500 AGL');
+      onTap(row, () => this.h.airport('AIR'));
     }
 
     // handling
@@ -139,6 +148,7 @@ export class Menu {
       el('span', 'num', row, k);
       el('span', '', row, a);
     }
+    if (credit) el('p', 'credit', b, credit);
   }
 
   private segmented(parent: HTMLElement, opts: [string, string][], sel: string, fn: (v: string) => void): void {

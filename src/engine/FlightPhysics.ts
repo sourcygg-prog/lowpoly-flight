@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AircraftConfig } from './AircraftConfig';
+import { collidersFromProbes, type PartCollider } from './Damage';
 import type { GroundProvider, GroundSample } from './World';
 import {
   DEG, G, MS_TO_KT, approach, clamp, flapTable, isa, prng, smoothstep, type AtmosphereSample,
@@ -36,7 +37,23 @@ export interface GearContact {
 export type PhysicsEvent =
   | { type: 'touchdown'; rate: number }
   | { type: 'tailstrike' }
-  | { type: 'crash'; reason: string };
+  | { type: 'partLost'; id: string; label: string; point: THREE.Vector3; vel: THREE.Vector3; cause: string }
+  | { type: 'splash'; point: THREE.Vector3; speed: number }
+  | { type: 'crash'; reason: string; breakup: boolean; point: THREE.Vector3 };
+
+/** Aerodynamic consequences of the parts that are gone. */
+interface DamageState {
+  liftScale: number;
+  /** roll moment coefficient from asymmetric lift (+ = roll right), times q S CL */
+  liftRoll: number;
+  rollAuth: number;
+  pitchStab: number;
+  yawStab: number;
+  thrustScale: number;
+  /** yaw moment from asymmetric thrust (+ = yaw right), times max thrust */
+  thrustYaw: number;
+  dragAdd: number;
+}
 
 // scratch objects (no per-step allocation)
 const _fwd = new THREE.Vector3();
@@ -59,6 +76,8 @@ const _latDir = new THREE.Vector3();
 const _dq = new THREE.Quaternion();
 const _angAcc = new THREE.Vector3();
 const _sample: GroundSample = { height: 0, surface: 'ground' };
+const _hit = new THREE.Vector3();
+const _vt = new THREE.Vector3();
 const _atm: AtmosphereSample = { rho: 1.225, speedOfSound: 340 };
 
 /**
@@ -110,6 +129,25 @@ export class FlightPhysics {
   crashed = false;
   crashReason = '';
   lastTouchdownRate = 0;
+  /** the aircraft came apart (wreckage simulation takes over) */
+  breakup = false;
+  /** linear / angular velocity just before the crash (body-frame omega) */
+  readonly crashVel = new THREE.Vector3();
+  readonly crashOmega = new THREE.Vector3();
+  readonly colliders: PartCollider[];
+  readonly lost = new Set<string>();
+  gearCollapsed = false;
+  /** sliding contact points of the last step (world), for sparks */
+  readonly scrapes: { p: THREE.Vector3; speed: number }[] = [];
+  scrapeCount = 0;
+  /** structural over-speed exposure (s) */
+  private overstress = 0;
+  private readonly dmg: DamageState = {
+    liftScale: 1, liftRoll: 0, rollAuth: 1, pitchStab: 1, yawStab: 1, thrustScale: 1, thrustYaw: 0, dragAdd: 0,
+  };
+  private readonly reach: number;
+  private readonly skidK: number;
+  private readonly skidC: number;
 
   readonly deflection = { pitch: 0, roll: 0, yaw: 0 };
   readonly events: PhysicsEvent[] = [];
@@ -138,8 +176,10 @@ export class FlightPhysics {
   private settleTimer = 0;
   private readonly rand = prng(20240611);
 
-  constructor(cfg: AircraftConfig, gearPoints: { name: string; p: THREE.Vector3 }[]) {
+  constructor(cfg: AircraftConfig, gearPoints: { name: string; p: THREE.Vector3 }[], colliders?: PartCollider[]) {
     this.cfg = cfg;
+    this.colliders = colliders && colliders.length ? colliders : collidersFromProbes(cfg.probes, cfg.id);
+    for (let i = 0; i < 8; i += 1) this.scrapes.push({ p: new THREE.Vector3(), speed: 0 });
     const front = gearPoints.find((g) => g.name === 'gear_front');
     const mains = gearPoints.filter((g) => g.name !== 'gear_front');
     if (!front || mains.length === 0) throw new Error('aircraft needs gear_front and main gear');
@@ -168,6 +208,12 @@ export class FlightPhysics {
     this.wheelbase = Math.max(2, zMain - zNose);
     const tail = cfg.probes.find((pr) => pr.name === 'TAIL');
     this.tailAngle = tail ? Math.atan2(tail.p[1] + this.gearHeight, tail.p[2] - zMain) : 15 * DEG;
+    let reach = 0;
+    for (const c of this.colliders) for (const h of c.hull) reach = Math.max(reach, h.length());
+    this.reach = reach;
+    const main = this.gear[this.gear.length - 1];
+    this.skidK = 2 * main.k;
+    this.skidC = 2 * main.c;
   }
 
   // ------------------------------------------------------------------ commands
@@ -202,7 +248,29 @@ export class FlightPhysics {
     this.tailContact = false;
     this.lastTouchdownRate = 0;
     this.events.length = 0;
+    this.breakup = false;
+    this.lost.clear();
+    this.gearCollapsed = false;
+    this.overstress = 0;
+    this.scrapeCount = 0;
+    this.updateDamage();
     for (const g of this.gear) g.inContact = true;
+  }
+
+  /** Airborne start: wings level, gear up, engine running at `throttle`. */
+  resetAir(pos: THREE.Vector3, q: THREE.Quaternion, speed: number, throttle: number): void {
+    this.reset(pos, q);
+    this.pos.copy(pos);
+    this.prevPos.copy(pos);
+    this.vel.set(0, 0, -speed).applyQuaternion(q);
+    this.engine = 'running';
+    this.spool = Math.max(this.cfg.idleSpool, throttle);
+    this.gearDown = false;
+    this.gearPos = 0;
+    this.onGround = false;
+    this.wasOnGround = false;
+    this.settleTimer = 0;
+    for (const g of this.gear) g.inContact = false;
   }
 
   toggleEngine(): void {
@@ -298,7 +366,8 @@ export class FlightPhysics {
       + cfg.cdGear * this.gearPos
       + cfg.inducedK * (1 - 0.45 * geF) * cl * cl
       + 1.1 * Math.sin(this.alpha) ** 2 * postStall
-      + 0.4 * Math.sin(this.beta) ** 2;
+      + 0.4 * Math.sin(this.beta) ** 2
+      + this.dmg.dragAdd;
     if (!Number.isFinite(cl)) cl = 0;
     const clMax = cfg.cl0 + dCLf + cfg.clAlpha * aStall;
     // 1 g stall speed expressed as indicated airspeed (sea-level density)
@@ -312,7 +381,7 @@ export class FlightPhysics {
       _tmp.crossVectors(_right, _dir);
       const ll = _tmp.length();
       if (ll > 1e-4) {
-        _tmp.multiplyScalar((qdyn * cfg.wingArea * cl) / ll);
+        _tmp.multiplyScalar((qdyn * cfg.wingArea * cl * this.dmg.liftScale) / ll);
         _tmp2.add(_tmp);
       }
       _tmp2.addScaledVector(_dir, -qdyn * cfg.wingArea * cd);
@@ -364,9 +433,12 @@ export class FlightPhysics {
     }
     this.aCmd = approach(this.aCmd, aTarget, (lowGear ? cfg.rotateRateDeg : 40) * DEG, dt);
     aTarget = this.aCmd;
-    let pitchAcc = e * ctrlScale * cfg.kAlpha * (aTarget - this.alpha)
-      - cfg.alphaDamping * (0.35 + 0.65 * e) * this.alphaDot
-      - 0.4 * this.omega.x;
+    const dm = this.dmg;
+    let pitchAcc = e * ctrlScale * cfg.kAlpha * dm.pitchStab * (aTarget - this.alpha)
+      - cfg.alphaDamping * (0.35 + 0.65 * e) * (0.3 + 0.7 * dm.pitchStab) * this.alphaDot
+      - 0.4 * this.omega.x
+      // without horizontal tail the aircraft is statically unstable in pitch
+      + (1 - dm.pitchStab) * eStab * 2.5 * this.alpha;
     if (this.stalled && this.alpha > 0) pitchAcc -= eStab * cfg.kStall * (this.alpha - aStall + 2 * DEG);
     if (airborne && !this.stalled) {
       // weathervane toward the flight path when slow
@@ -374,15 +446,17 @@ export class FlightPhysics {
     }
 
     const rollRateRight = -this.omega.z;
-    let rollAcc = e * ctrlScale * cfg.rollAuthority * input.roll
+    let rollAcc = e * ctrlScale * cfg.rollAuthority * dm.rollAuth * input.roll
       - cfg.rollDamping * (0.3 + 0.7 * e) * rollRateRight
-      - cfg.dihedral * this.beta * eStab;
+      - cfg.dihedral * this.beta * eStab
+      + (qdyn * cfg.wingArea * cl * dm.liftRoll) / cfg.inertia[2];
 
     const yawRateRight = -this.omega.y;
-    let yawAcc = e * cfg.yawAuthority * input.yaw
-      + cfg.kBeta * this.beta * eStab
-      + cfg.betaDamping * (0.35 + 0.65 * e) * this.betaDot
-      - 0.3 * yawRateRight;
+    let yawAcc = e * cfg.yawAuthority * dm.yawStab * input.yaw
+      + cfg.kBeta * this.beta * eStab * (dm.yawStab * 1.1 - 0.1)
+      + cfg.betaDamping * (0.35 + 0.65 * e) * (0.3 + 0.7 * dm.yawStab) * this.betaDot
+      - 0.3 * yawRateRight
+      + (this.thrust * dm.thrustYaw) / cfg.inertia[1];
 
     this.buffet = this.stallWarning ? clamp((this.alpha - (aStall - 3 * DEG)) / (4 * DEG), 0.25, 1) : 0;
     if (this.buffet > 0) {
@@ -403,18 +477,18 @@ export class FlightPhysics {
     // nose-wheel steering, limited so the turn never exceeds ~0.3 g lateral (no tip-over)
     const steerLimit = Math.min(cfg.maxSteerDeg * DEG, Math.atan((this.wheelbase * 0.3 * G) / Math.max(V * V, 1)));
     const steer = input.yaw * steerLimit;
-    const gearLocked = this.gearPos > 0.98;
+    const gearLocked = this.gearPos > 0.98 && !this.gearCollapsed;
     for (const g of this.gear) {
       g.inContact = false;
       g.compression = 0;
-      if (!gearLocked) continue;
+      if (!gearLocked || this.lost.has(g.name)) continue;
       _rW.copy(g.p).applyQuaternion(q);
       _p.copy(this.pos).add(_rW);
       ground.ground(_p.x, _p.z, _sample, _n);
       const pen = _sample.height - _p.y;
       if (pen <= 0) continue;
       if (_sample.surface === 'water') {
-        this.crash('DITCHED');
+        this.ditch(_p, V);
         return;
       }
       anyContact = true;
@@ -446,44 +520,112 @@ export class FlightPhysics {
       const rate = Math.max(0, -this.vel.y);
       this.lastTouchdownRate = rate;
       if (this.settleTimer <= 0) this.events.push({ type: 'touchdown', rate });
-      if (rate > cfg.maxSinkRate) {
-        this.crash(`HARD LANDING ${rate.toFixed(1)} M/S`);
+      if (rate > cfg.maxSinkRate * 1.5) {
+        this.crash(`HARD LANDING ${rate.toFixed(1)} M/S`, true, this.pos);
         return;
+      }
+      if (rate > cfg.maxSinkRate) {
+        // the gear gives way; the aircraft drops onto its belly and slides
+        // the gear gives way; its stroke still absorbs most of the sink rate
+        this.gearCollapsed = true;
+        this.vel.y = Math.min(0, this.vel.y + cfg.maxSinkRate * 0.8);
+        for (const g of this.gear) this.loseGear(g.name, 'GEAR COLLAPSE');
+        anyContact = false;
       }
     }
     this.onGround = anyContact;
     this.wasOnGround = anyContact;
 
-    // crash probes
+    // structure: every part's contact points against terrain and buildings
     let tailNow = false;
-    for (const pr of cfg.probes) {
-      _rW.set(pr.p[0], pr.p[1], pr.p[2]).applyQuaternion(q);
-      _p.copy(this.pos).add(_rW);
-      ground.ground(_p.x, _p.z, _sample);
-      const pen = _sample.height - _p.y;
-      if (pr.name === 'TAIL' && pen > 0 && this.gearPos > 0.98 && _sample.surface !== 'water') {
-        _vP.crossVectors(_omegaW, _rW).add(this.vel);
-        if (_vP.y > -3) {
-          // gentle scrape: the tail skids on the surface, survivable
-          tailNow = true;
-          const main = this.gear[this.gear.length - 1];
-          const N = Math.max(0, 2 * main.k * pen - 2 * main.c * _vP.y);
-          _tmp.set(-_vP.x, 0, -_vP.z);
-          const hl = _tmp.length();
-          if (hl > 0.05) _tmp.multiplyScalar((0.5 * N) / hl);
-          else _tmp.set(0, 0, 0);
-          _tmp.y = N;
+    let hullContact = false;
+    this.scrapeCount = 0;
+    const roofs = ground.obstacleTop !== undefined && (ground.obstacleNear?.(this.pos.x, this.pos.z) ?? Infinity) > this.pos.y - this.reach;
+    if (this.agl < this.reach + 3 || roofs) {
+      for (const pc of this.colliders) {
+        if (pc.role === 'gear' || this.lost.has(pc.id)) continue;
+        for (const h of pc.hull) {
+          if (this.lost.has(pc.id)) break;
+          _rW.copy(h).applyQuaternion(q);
+          _p.copy(this.pos).add(_rW);
+          let pen = 0;
+          let building = false;
+          if (roofs && ground.obstacleTop && ground.obstacleTop(_p.x, _p.z, _p.y) > _p.y) {
+            building = true;
+          } else {
+            ground.ground(_p.x, _p.z, _sample, _n);
+            pen = _sample.height - _p.y;
+            if (pen <= 0) continue;
+            if (_sample.surface === 'water') {
+              this.ditch(_p, V);
+              return;
+            }
+          }
+          _vP.crossVectors(_omegaW, _rW).add(this.vel);
+          const core = pc.role === 'core' || pc.role === 'body';
+          if (building) {
+            const sev = _vP.length();
+            if (core && sev > 3) {
+              this.crash('BUILDING IMPACT', true, _p);
+              return;
+            }
+            if (!core && sev > Math.min(pc.strength, 3)) {
+              this.losePart(pc, _p, 'HIT BUILDING');
+              continue;
+            }
+            // creeping into a roof: treat it like solid ground at the roof level
+            pen = 0.05;
+            _n.set(0, 1, 0);
+          }
+          const vnInto = -_vP.dot(_n);
+          _vt.copy(_vP).addScaledVector(_n, vnInto);
+          const vtLen = _vt.length();
+          // fuselage skins slide well, wingtips and nacelles dig in
+          const sev = Math.max(vnInto, 0) + (core ? 0.025 : 0.06) * vtLen;
+          if (sev > pc.strength) {
+            if (core) {
+              const reason = this.gearCollapsed ? 'GEAR COLLAPSE, BREAKUP' : !anyContact && V > 40 ? 'TERRAIN IMPACT' : `${pc.label} STRIKE`;
+              this.crash(reason, true, _p);
+              return;
+            }
+            this.losePart(pc, _p, 'GROUND STRIKE');
+            continue;
+          }
+          // survivable: the structure skids on the surface (belly slide, tail or wingtip scrape)
+          hullContact = true;
+          if (core && h.z > 2 && this.gearPos > 0.98) tailNow = true;
+          const N = Math.max(0, this.skidK * pen + this.skidC * vnInto);
+          const mu = _sample.surface === 'runway' ? 0.42 : 0.6;
+          _tmp.copy(_n).multiplyScalar(N);
+          if (vtLen > 0.05) _tmp.addScaledVector(_vt, (-mu * N * Math.min(vtLen / 0.5, 1)) / vtLen);
           _tmp2.add(_tmp);
-          _torqueW.add(_vP.crossVectors(_rW, _tmp));
-          continue;
+          _torqueW.add(_hit.crossVectors(_rW, _tmp));
+          if (vtLen > 4 && this.scrapeCount < this.scrapes.length) {
+            const sc = this.scrapes[this.scrapeCount++];
+            sc.p.copy(_p);
+            sc.speed = vtLen;
+          }
         }
       }
-      if (pen > 0.03) {
-        if (_sample.surface === 'water') this.crash('DITCHED');
-        else if (pr.name === 'BELLY' && this.gearPos < 0.98) this.crash('GEAR-UP LANDING');
-        else if (V > 40 && !anyContact) this.crash('TERRAIN IMPACT');
-        else this.crash(`${pr.name} STRIKE`);
-        return;
+    }
+    // a belly slide that came to rest ends the flight (no explosion)
+    if (hullContact && !anyContact && V < 0.6 && (this.gearCollapsed || this.gearPos < 0.98)) {
+      this.crash(this.gearCollapsed ? 'GEAR COLLAPSE' : 'GEAR-UP LANDING', false, this.pos);
+      return;
+    }
+    // structural over-speed: flutter tears off tail surfaces, then wings
+    const over = this.ias * MS_TO_KT / cfg.vne;
+    this.overstress = over > 1.18 ? this.overstress + dt * (over - 1.1) * 4 : Math.max(0, this.overstress - dt);
+    if (this.overstress > 1) {
+      this.overstress = 0;
+      const order = ['stab', 'fin', 'wing'];
+      for (const role of order) {
+        const c = this.colliders.find((pc) => pc.role === role && !this.lost.has(pc.id));
+        if (c) {
+          _p.copy(c.center).applyQuaternion(q).add(this.pos);
+          this.losePart(c, _p, 'OVERSPEED');
+          break;
+        }
       }
     }
 
@@ -514,7 +656,7 @@ export class FlightPhysics {
     }
 
     if (!Number.isFinite(this.pos.x + this.pos.y + this.pos.z + this.vel.x + this.vel.y + this.vel.z)) {
-      this.crash('NUMERIC FAULT');
+      this.crash('NUMERIC FAULT', false, this.pos);
     }
   }
 
@@ -567,21 +709,117 @@ export class FlightPhysics {
         : 0.03 + 0.97 * ((this.spool - idle) / (1 - idle)) ** 1.25;
     }
     const lapse = Math.pow(_atm.rho / 1.225, 0.75);
-    this.thrust = (cfg.maxThrust * frac + cfg.afterburnerThrust * this.abLevel) * lapse;
+    this.thrust = (cfg.maxThrust * frac + cfg.afterburnerThrust * this.abLevel) * lapse * this.dmg.thrustScale;
+    if (this.dmg.thrustScale <= 0) this.abLevel = 0;
   }
 
-  private crash(reason: string): void {
+  private crash(reason: string, breakup = false, point?: THREE.Vector3): void {
     if (this.crashed) return;
     this.crashed = true;
     this.crashReason = reason;
+    this.breakup = breakup;
+    this.crashVel.copy(this.vel);
+    this.crashOmega.copy(this.omega);
     this.vel.set(0, 0, 0);
     this.omega.set(0, 0, 0);
     this.engine = 'off';
     this.spool = 0;
     this.abLevel = 0;
     this.thrust = 0;
-    this.events.push({ type: 'crash', reason });
+    this.events.push({ type: 'crash', reason, breakup, point: (point ?? this.pos).clone() });
   }
+
+  private ditch(p: THREE.Vector3, V: number): void {
+    this.events.push({ type: 'splash', point: p.clone(), speed: V });
+    // a shallow, slow touchdown on water stays in one piece (Hudson: ~67 m/s, ~4 m/s sink)
+    const sink = Math.max(0, -this.vel.y);
+    if (sink > 6 || V > 95 || sink + 0.06 * V > 10) this.crash('WATER IMPACT', true, p);
+    else this.crash('DITCHED', false, p);
+  }
+
+  /** Separates a part (and whatever hangs on it) and updates the aerodynamics. */
+  private losePart(pc: PartCollider, at: THREE.Vector3, cause: string): void {
+    if (this.lost.has(pc.id)) return;
+    const queue = [pc.id];
+    while (queue.length) {
+      const id = queue.shift() as string;
+      if (this.lost.has(id)) continue;
+      const c = this.colliders.find((x) => x.id === id);
+      if (!c) continue;
+      this.lost.add(id);
+      const r = c.center.clone().applyQuaternion(this.quat);
+      const point = id === pc.id ? at.clone() : r.clone().add(this.pos);
+      const omegaW = this.omega.clone().applyQuaternion(this.quat);
+      const vel = omegaW.cross(r).add(this.vel);
+      this.events.push({ type: 'partLost', id, label: c.label, point, vel, cause });
+      queue.push(...c.carries);
+    }
+    this.updateDamage();
+  }
+
+  private loseGear(name: string, cause: string): void {
+    const c = this.colliders.find((x) => x.id === name);
+    if (c) {
+      this.losePart(c, c.center.clone().applyQuaternion(this.quat).add(this.pos), cause);
+      return;
+    }
+    // headless setups without gear colliders
+    this.lost.add(name);
+    const g = this.gear.find((x) => x.name === name);
+    const p = g ? g.p.clone().applyQuaternion(this.quat).add(this.pos) : this.pos.clone();
+    this.events.push({ type: 'partLost', id: name, label: name.toUpperCase().replace('_', ' '), point: p, vel: this.vel.clone(), cause });
+  }
+
+  private updateDamage(): void {
+    const d = this.dmg;
+    let liftAll = 0;
+    let liftOk = 0;
+    let roll = 0;
+    let thrAll = 0;
+    let thrOk = 0;
+    let thrYaw = 0;
+    let wingAll = 0;
+    let wingOk = 0;
+    let stab = 0;
+    let stabOk = 0;
+    let fin = 0;
+    let finOk = 0;
+    let lostCount = 0;
+    const span = this.cfg.wingSpan;
+    for (const c of this.colliders) {
+      const gone = this.lost.has(c.id);
+      if (gone) lostCount += 1;
+      liftAll += c.lift;
+      thrAll += c.thrust;
+      if (!gone) {
+        liftOk += c.lift;
+        thrOk += c.thrust;
+      } else {
+        // the remaining opposite lift / thrust is no longer balanced
+        roll += c.side * c.lift * Math.max(Math.abs(c.center.x), span * 0.15);
+        thrYaw += c.side * c.thrust * Math.abs(c.center.x);
+      }
+      if (c.role === 'wing') {
+        wingAll += 1;
+        if (!gone) wingOk += 1;
+      } else if (c.role === 'stab') {
+        stab += 1;
+        if (!gone) stabOk += 1;
+      } else if (c.role === 'fin') {
+        fin += 1;
+        if (!gone) finOk += 1;
+      }
+    }
+    d.liftScale = liftAll > 0 ? liftOk / liftAll : 1;
+    d.liftRoll = liftAll > 0 ? roll / liftAll : 0;
+    d.rollAuth = wingAll > 0 ? 0.25 + 0.75 * (wingOk / wingAll) : 1;
+    d.pitchStab = stab > 0 ? 0.15 + 0.85 * (stabOk / stab) : 1;
+    d.yawStab = fin > 0 ? 0.1 + 0.9 * (finOk / fin) : 1;
+    d.thrustScale = thrAll > 0 ? thrOk / thrAll : 1;
+    d.thrustYaw = thrAll > 0 && thrOk > 0 ? thrYaw / thrOk : 0;
+    d.dragAdd = lostCount * 0.006;
+  }
+
 
   /** Interpolated render pose. */
   renderPose(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void {

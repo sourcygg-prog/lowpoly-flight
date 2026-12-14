@@ -1,0 +1,80 @@
+[
+ {
+  "id": "EDDL",
+  "name": "Duesseldorf International",
+  "kind": "hub",
+  "runways": [
+   {
+    "ref": "05R/23L",
+    "center": [
+     -29303.160476686702,
+     -20151.306100796635
+    ],
+    "headingDeg": 53.01,
+    "length": 2995.6,
+    "width": 45.0
+   },
+   {
+    "ref": "05L/23R",
+    "center": [
+     -29651.056099426627,
+     -19792.007735062653
+    ],
+    "headingDeg": 53.01,
+    "length": 2703.5,
+    "width": 45.0
+   }
+  ]
+ },
+ {
+  "id": "EDLW",
+  "name": "Dortmund",
+  "kind": "regional",
+  "runways": [
+   {
+    "ref": "06/24",
+    "center": [
+     29401.302587671955,
+     5429.75125942553
+    ],
+    "headingDeg": 60.57,
+    "length": 1990.2,
+    "width": 45.0
+   }
+  ]
+ },
+ {
+  "id": "EDLE",
+  "name": "Essen/Muelheim",
+  "kind": "regional",
+  "runways": [
+   {
+    "ref": "06/24",
+    "center": [
+     -17431.164182221866,
+     -7412.073769799847
+    ],
+    "headingDeg": 66.65,
+    "length": 1547.8,
+    "width": 45.0
+   }
+  ]
+ },
+ {
+  "id": "EDLD",
+  "name": "Schwarze Heide",
+  "kind": "field",
+  "runways": [
+   {
+    "ref": "08/26",
+    "center": [
+     -22724.77070213486,
+     16148.287775699846
+    ],
+    "headingDeg": 85.44,
+    "length": 1497.6,
+    "width": 30.0
+   }
+  ]
+ }
+]

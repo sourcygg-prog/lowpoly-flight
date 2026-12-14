@@ -14,7 +14,7 @@ const KEY = 'lowpoly-flight.settings.v1';
 
 export const DEFAULT_SETTINGS: SettingsData = {
   aircraft: 'f15e',
-  airportId: 'EVLM',
+  airportId: 'EDLE',
   sensitivity: 1,
   quality: 'medium',
   volume: 0.8,

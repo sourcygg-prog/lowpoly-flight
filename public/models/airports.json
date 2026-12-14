@@ -1,102 +1,145 @@
 [
   {
-    "id": "EVLM",
-    "name": "Valmont International",
+    "id": "EDDL",
+    "name": "Duesseldorf International",
     "position": [
-      -3600.0,
-      126.9,
-      -6600.0
+      -29303.16,
+      35.76,
+      20151.31
     ],
-    "headingDeg": 63.0,
-    "runwayLength": 3600.0,
-    "runwayWidth": 60.0,
-    "elevation": 126.9,
-    "designator": "06/24",
+    "headingDeg": 53.01,
+    "runwayLength": 2995.6,
+    "runwayWidth": 45.0,
+    "elevation": 35.76,
+    "designator": "05R/23L",
     "kind": "hub",
     "forward": [
-      0.891007,
+      0.798741,
       0.0,
-      -0.45399
+      -0.601676
+    ],
+    "runways": [
+      {
+        "designator": "05R/23L",
+        "center": [
+          -29303.16,
+          35.76,
+          20151.31
+        ],
+        "headingDeg": 53.01,
+        "length": 2995.6,
+        "width": 45.0
+      },
+      {
+        "designator": "05L/23R",
+        "center": [
+          -29651.06,
+          35.76,
+          19792.01
+        ],
+        "headingDeg": 53.01,
+        "length": 2703.5,
+        "width": 45.0
+      }
     ]
   },
   {
-    "id": "EPAU",
-    "name": "Port Aurel Coastal",
+    "id": "EDLW",
+    "name": "Dortmund",
     "position": [
-      -19950.0,
-      22.0,
-      16980.0
+      29401.3,
+      121.39,
+      -5429.75
     ],
-    "headingDeg": 95.0,
-    "runwayLength": 2500.0,
+    "headingDeg": 60.57,
+    "runwayLength": 1990.2,
     "runwayWidth": 45.0,
-    "elevation": 22.0,
-    "designator": "10/28",
-    "kind": "coastal",
+    "elevation": 121.39,
+    "designator": "06/24",
+    "kind": "regional",
     "forward": [
-      0.996195,
+      0.870957,
       0.0,
-      0.087156
+      -0.49136
+    ],
+    "runways": [
+      {
+        "designator": "06/24",
+        "center": [
+          29401.3,
+          121.39,
+          -5429.75
+        ],
+        "headingDeg": 60.57,
+        "length": 1990.2,
+        "width": 45.0
+      }
     ]
   },
   {
-    "id": "EHFN",
-    "name": "Hochfirn Alpine",
+    "id": "EDLE",
+    "name": "Essen/Muelheim",
     "position": [
-      3900.0,
-      1186.7,
-      8100.0
+      -17431.16,
+      123.76,
+      7412.07
     ],
-    "headingDeg": 75.0,
-    "runwayLength": 1500.0,
+    "headingDeg": 66.65,
+    "runwayLength": 1547.8,
+    "runwayWidth": 45.0,
+    "elevation": 123.76,
+    "designator": "06/24",
+    "kind": "regional",
+    "forward": [
+      0.918101,
+      0.0,
+      -0.396347
+    ],
+    "runways": [
+      {
+        "designator": "06/24",
+        "center": [
+          -17431.16,
+          123.76,
+          7412.07
+        ],
+        "headingDeg": 66.65,
+        "length": 1547.8,
+        "width": 45.0
+      }
+    ]
+  },
+  {
+    "id": "EDLD",
+    "name": "Schwarze Heide",
+    "position": [
+      -22724.77,
+      64.68,
+      -16148.29
+    ],
+    "headingDeg": 85.44,
+    "runwayLength": 1497.6,
     "runwayWidth": 30.0,
-    "elevation": 1186.7,
+    "elevation": 64.68,
     "designator": "08/26",
-    "kind": "mountain",
+    "kind": "field",
     "forward": [
-      0.965926,
+      0.996835,
       0.0,
-      -0.258819
-    ]
-  },
-  {
-    "id": "ENHM",
-    "name": "Nordholm Island",
-    "position": [
-      -1500.0,
-      225.6,
-      -22050.0
+      -0.079503
     ],
-    "headingDeg": 72.0,
-    "runwayLength": 1900.0,
-    "runwayWidth": 40.0,
-    "elevation": 225.6,
-    "designator": "07/25",
-    "kind": "island",
-    "forward": [
-      0.951057,
-      0.0,
-      -0.309017
-    ]
-  },
-  {
-    "id": "EKAB",
-    "name": "Kastell Air Base",
-    "position": [
-      16800.0,
-      277.0,
-      -3600.0
-    ],
-    "headingDeg": 160.0,
-    "runwayLength": 3000.0,
-    "runwayWidth": 50.0,
-    "elevation": 277.0,
-    "designator": "16/34",
-    "kind": "military",
-    "forward": [
-      0.34202,
-      0.0,
-      0.939693
+    "runways": [
+      {
+        "designator": "08/26",
+        "center": [
+          -22724.77,
+          64.68,
+          -16148.29
+        ],
+        "headingDeg": 85.44,
+        "length": 1497.6,
+        "width": 30.0
+      }
     ]
   }
 ]

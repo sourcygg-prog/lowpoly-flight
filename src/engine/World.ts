@@ -1,12 +1,22 @@
 import * as THREE from 'three';
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Terrain, type TerrainMeta } from './Terrain';
+import { Terrain, type AreaMeta, type TerrainMeta } from './Terrain';
+import { City, type BuildingIndex } from './City';
 import { DEG } from './math';
+
+export interface Runway {
+  designator: string;
+  /** Runway centre in three.js world coordinates. */
+  center: [number, number, number];
+  headingDeg: number;
+  length: number;
+  width: number;
+}
 
 export interface Airport {
   id: string;
   name: string;
-  /** Runway centre in three.js world coordinates (metres). */
+  /** Primary runway centre in three.js world coordinates (metres). */
   position: [number, number, number];
   headingDeg: number;
   runwayLength: number;
@@ -15,6 +25,7 @@ export interface Airport {
   designator: string;
   kind: string;
   forward: [number, number, number];
+  runways: Runway[];
 }
 
 export type Surface = 'runway' | 'ground' | 'water';
@@ -26,72 +37,190 @@ export interface GroundSample {
 
 export interface GroundProvider {
   ground(x: number, z: number, out: GroundSample, normal?: THREE.Vector3): GroundSample;
+  /** Roof height of a building containing (x, z) whose roof is above y, else -Infinity. */
+  obstacleTop?(x: number, z: number, y: number): number;
+  /** Highest roof around (x, z) (cheap early-out before obstacleTop). */
+  obstacleNear?(x: number, z: number): number;
 }
 
-/** Runway surface sits 3 cm above the exactly flat plateau (see generate_map.py). */
+/** Runway surface sits 3 cm above the exactly flat terrain (see generate_map.py). */
 const RUNWAY_LIFT = 0.03;
+
+interface RunwayRect {
+  ap: Airport;
+  cx: number;
+  cz: number;
+  fx: number;
+  fz: number;
+  halfL: number;
+  halfW: number;
+}
+
+/** Ground colour shader: OSM textures projected from above, near (city) and far (whole map). */
+function terrainMaterial(near: THREE.Texture, far: THREE.Texture, meta: TerrainMeta): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  m.name = 'Terrain';
+  const n = meta.textures.near;
+  const f = meta.textures.far;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNear = { value: near };
+    sh.uniforms.uFar = { value: far };
+    sh.uniforms.uNearO = { value: new THREE.Vector3(n.origin[0], n.origin[1], n.size) };
+    sh.uniforms.uFarO = { value: new THREE.Vector3(f.origin[0], f.origin[1], f.size) };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec2 vGround;
+uniform sampler2D uNear;
+uniform sampler2D uFar;
+uniform vec3 uNearO;
+uniform vec3 uFarO;`)
+      .replace('#include <map_fragment>', `
+{
+  vec2 p = vec2(vGround.x, -vGround.y);
+  vec2 uvN = (p - uNearO.xy) / uNearO.z;
+  vec2 uvF = clamp((p - uFarO.xy) / uFarO.z, 0.0, 1.0);
+  vec3 cF = texture2D(uFar, uvF).rgb;
+  vec2 e = min(uvN, 1.0 - uvN);
+  float wN = smoothstep(0.0, 0.03, min(e.x, e.y));
+  vec3 c = cF;
+  if (wN > 0.0) c = mix(cF, texture2D(uNear, uvN).rgb, wN);
+  diffuseColor.rgb *= c;
+}`);
+  };
+  m.customProgramCacheKey = () => 'terrain-osm-v1';
+  return m;
+}
+
+async function loadMask(url: string): Promise<{ w: number; data: Uint8Array }> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const bmp = await createImageBitmap(await res.blob());
+  const c = document.createElement('canvas');
+  c.width = bmp.width;
+  c.height = bmp.height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('2D canvas not available');
+  ctx.drawImage(bmp, 0, 0);
+  const px = ctx.getImageData(0, 0, c.width, c.height).data;
+  const data = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < data.length; i += 1) data[i] = px[i * 4];
+  bmp.close();
+  return { w: c.width, data };
+}
 
 export class World implements GroundProvider {
   readonly root: THREE.Object3D;
   readonly airports: Airport[];
   readonly terrain: Terrain;
-  private readonly rwy: { ap: Airport; fx: number; fz: number; halfL: number; halfW: number }[];
-  private readonly riverBounds: { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  readonly city: City;
+  readonly textures: THREE.Texture[];
+  private readonly rwy: RunwayRect[];
+  private readonly mask: { w: number; data: Uint8Array; meta: AreaMeta };
 
-  private constructor(root: THREE.Object3D, airports: Airport[], terrain: Terrain) {
+  private constructor(root: THREE.Object3D, airports: Airport[], terrain: Terrain, city: City,
+    textures: THREE.Texture[], mask: { w: number; data: Uint8Array; meta: AreaMeta }) {
     this.root = root;
     this.airports = airports;
     this.terrain = terrain;
-    this.rwy = airports.map((ap) => ({
-      ap,
-      fx: Math.sin(ap.headingDeg * DEG),
-      fz: -Math.cos(ap.headingDeg * DEG),
-      halfL: ap.runwayLength / 2 + 60,
-      halfW: ap.runwayWidth / 2 + 2,
-    }));
-    this.riverBounds = terrain.meta.rivers.map((rv) => {
-      const xs = rv.points.map((p) => p[0]);
-      const zs = rv.points.map((p) => p[2]);
-      const m = rv.halfWidth;
-      return { minX: Math.min(...xs) - m, maxX: Math.max(...xs) + m, minZ: Math.min(...zs) - m, maxZ: Math.max(...zs) + m };
-    });
+    this.city = city;
+    this.textures = textures;
+    this.mask = mask;
+    this.rwy = [];
+    for (const ap of airports) {
+      for (const r of ap.runways) {
+        this.rwy.push({
+          ap,
+          cx: r.center[0],
+          cz: r.center[2],
+          fx: Math.sin(r.headingDeg * DEG),
+          fz: -Math.cos(r.headingDeg * DEG),
+          halfL: r.length / 2 + 30,
+          halfW: r.width / 2 + 2,
+        });
+      }
+    }
+    this.root.add(city.group);
   }
 
   static async load(loader: GLTFLoader, base: string, onProgress: (f: number) => void): Promise<World> {
-    const parts = [0, 0, 0];
-    const report = () => onProgress((parts[0] * 0.8 + parts[1] * 0.1 + parts[2] * 0.1));
-    const fetchJson = async <T>(url: string, slot: number): Promise<T> => {
+    // weights by download size
+    const w = { glb: 1.1, near: 4.7, far: 1.5, bld: 3.4, small: 0.4 };
+    const done: Record<string, number> = {};
+    const total = Object.values(w).reduce((a, b) => a + b, 0);
+    const report = (k: keyof typeof w, f: number) => {
+      done[k] = f;
+      let s = 0;
+      for (const key of Object.keys(w) as (keyof typeof w)[]) s += (done[key] ?? 0) * w[key];
+      onProgress(s / total);
+    };
+    const fetchOk = async (url: string): Promise<Response> => {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-      const data = (await res.json()) as T;
-      parts[slot] = 1;
-      report();
-      return data;
+      return res;
     };
-    const [gltf, airports, meta] = await Promise.all([
-      loader.loadAsync(`${base}world_map.glb`, (e) => {
-        if (e.total) {
-          parts[0] = e.loaded / e.total;
-          report();
-        }
-      }),
-      fetchJson<Airport[]>(`${base}airports.json`, 1),
-      fetchJson<TerrainMeta>(`${base}terrain.json`, 2),
+    const texLoader = new THREE.TextureLoader();
+    const tex = (file: string, k: 'near' | 'far') =>
+      texLoader.loadAsync(`${base}${file}`, (e) => e.total && report(k, e.loaded / e.total)).then((t) => {
+        report(k, 1);
+        return t;
+      });
+
+    const meta = (await (await fetchOk(`${base}terrain.json`)).json()) as TerrainMeta;
+    const [gltf, airports, heights, near, far, mask, bIndex, bData] = await Promise.all([
+      loader.loadAsync(`${base}world_map.glb`, (e) => e.total && report('glb', e.loaded / e.total)),
+      fetchOk(`${base}airports.json`).then((r) => r.json() as Promise<Airport[]>),
+      fetchOk(`${base}${meta.heightFile}`).then((r) => r.arrayBuffer()),
+      tex(meta.textures.near.file, 'near'),
+      tex(meta.textures.far.file, 'far'),
+      loadMask(`${base}${meta.waterMask.file}`),
+      fetchOk(`${base}${meta.buildings.index}`).then((r) => r.json() as Promise<BuildingIndex>),
+      fetchOk(`${base}${meta.buildings.data}`).then((r) => r.arrayBuffer()),
     ]);
-    const hres = await fetch(`${base}${meta.heightFile}`);
-    if (!hres.ok) throw new Error(`${meta.heightFile}: HTTP ${hres.status}`);
-    const heights = new Float32Array(await hres.arrayBuffer());
-    const world = new World(gltf.scene, airports, new Terrain(meta, heights));
-    world.prepareMaterials();
+    report('glb', 1);
+    report('bld', 1);
+    report('small', 1);
+    const terrain = new Terrain(meta, new Float32Array(heights));
+    const city = new City(bIndex, bData, terrain);
+    for (const t of [near, far]) {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+      t.generateMipmaps = true;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+    }
+    const world = new World(gltf.scene, airports, terrain, city, [near, far], { ...mask, meta: meta.waterMask });
+    world.prepareMaterials(near, far, meta);
     return world;
   }
 
-  private prepareMaterials(): void {
+  setAnisotropy(a: number): void {
+    for (const t of this.textures) {
+      t.anisotropy = a;
+      t.needsUpdate = true;
+    }
+  }
+
+  private prepareMaterials(near: THREE.Texture, far: THREE.Texture, meta: TerrainMeta): void {
+    const terrainMat = terrainMaterial(near, far, meta);
+    const skirtMat = new THREE.MeshLambertMaterial({ color: 0x8e966b });
+    skirtMat.name = 'Skirt';
     this.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (!mesh.isMesh || mesh.name.startsWith('city_')) return;
+      const n = mesh.name;
+      if (n.startsWith('Terrain')) {
+        mesh.material = terrainMat;
+        mesh.receiveShadow = true;
+        return;
+      }
+      if (n.startsWith('Skirt')) {
+        mesh.material = skirtMat;
+        return;
+      }
       if (!mesh.geometry.attributes.normal) mesh.geometry.computeVertexNormals();
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         const name = m.name;
         if (name.startsWith('Light_')) {
@@ -111,29 +240,28 @@ export class World implements GroundProvider {
           std.polygonOffset = true;
           std.polygonOffsetFactor = -4;
           std.polygonOffsetUnits = -4;
-        } else if (name === 'Water') {
-          std.transparent = true;
-          std.opacity = 0.84;
-          std.roughness = 0.2;
-          std.metalness = 0.0;
-          std.polygonOffset = true;
-          std.polygonOffsetFactor = -1;
-          std.polygonOffsetUnits = -2;
-          std.depthWrite = true;
         }
         std.needsUpdate = true;
       }
-      const n = mesh.name;
-      mesh.receiveShadow = n.startsWith('Terrain') || n.startsWith('Pavement') || n.startsWith('Markings');
-      mesh.castShadow = n.startsWith('Buildings') || n.startsWith('Trees');
-      if (n.startsWith('Water')) mesh.renderOrder = 1;
+      mesh.receiveShadow = n.startsWith('Pavement') || n.startsWith('Markings');
     });
+  }
+
+  private isWater(x: number, z: number): boolean {
+    const m = this.mask.meta;
+    const u = (x - m.origin[0]) / m.size;
+    const v = (-z - m.origin[1]) / m.size;
+    if (u < 0 || v < 0 || u >= 1 || v >= 1) return false;
+    const w = this.mask.w;
+    const px = Math.floor(u * w);
+    const py = Math.floor((1 - v) * w); // image row 0 = north
+    return this.mask.data[py * w + px] > 127;
   }
 
   ground(x: number, z: number, out: GroundSample, normal?: THREE.Vector3): GroundSample {
     for (const r of this.rwy) {
-      const dx = x - r.ap.position[0];
-      const dz = z - r.ap.position[2];
+      const dx = x - r.cx;
+      const dz = z - r.cz;
       const a = dx * r.fx + dz * r.fz;
       const c = dx * -r.fz + dz * r.fx;
       if (Math.abs(a) <= r.halfL && Math.abs(c) <= r.halfW) {
@@ -143,52 +271,17 @@ export class World implements GroundProvider {
         return out;
       }
     }
-    const t = this.terrain;
-    let h = t.height(x, z, normal);
-    let surface: Surface = 'ground';
-    if (h < t.meta.seaLevel - 0.25) {
-      h = t.meta.seaLevel;
-      surface = 'water';
-    } else {
-      for (const lk of t.meta.lakes) {
-        const dx = x - lk.x;
-        const dz = z - lk.z;
-        if (dx * dx + dz * dz < lk.radius * lk.radius && h < lk.level) {
-          h = lk.level;
-          surface = 'water';
-          break;
-        }
-      }
-      if (surface === 'ground') {
-        const w = this.riverLevel(x, z);
-        if (w !== null && h < w) {
-          h = w;
-          surface = 'water';
-        }
-      }
-    }
-    if (surface === 'water') normal?.set(0, 1, 0);
-    out.height = h;
-    out.surface = surface;
+    out.height = this.terrain.height(x, z, normal);
+    out.surface = this.isWater(x, z) ? 'water' : 'ground';
     return out;
   }
 
-  private riverLevel(x: number, z: number): number | null {
-    const rivers = this.terrain.meta.rivers;
-    for (let r = 0; r < rivers.length; r += 1) {
-      const b = this.riverBounds[r];
-      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
-      const rv = rivers[r];
-      const hw2 = rv.halfWidth * rv.halfWidth;
-      const pts = rv.points;
-      for (let i = 0; i < pts.length; i += 1) {
-        const p = pts[i];
-        const dx = x - p[0];
-        const dz = z - p[2];
-        if (dx * dx + dz * dz < hw2) return p[1];
-      }
-    }
-    return null;
+  obstacleTop(x: number, z: number, y: number): number {
+    return this.city.buildingTop(x, z, y);
+  }
+
+  obstacleNear(x: number, z: number): number {
+    return this.city.maxTopNear(x, z);
   }
 
   /** Threshold position (wheels on the runway are handled by the caller) and heading quaternion. */
