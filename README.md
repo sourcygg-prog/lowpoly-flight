@@ -7,6 +7,8 @@
 - 4 echte Flugplätze: Düsseldorf (EDDL), Dortmund (EDLW), Essen/Mülheim (EDLE), Schwarze Heide (EDLD), dazu ein Luftstart über Gelsenkirchen
 - Physik mit festem Zeitschritt: Auftrieb und Widerstand aus Fahrt, Anstellwinkel und Klappen, Strömungsabriss mit Buffet, Fahrwerksfederung, Bremsen, Bugradlenkung
 - Schadensmodell: Flugzeuge zerbrechen in einzelne Bauteile (Flügel, Leitwerk, Triebwerke, Rumpfsektionen, Fahrwerk), die als Wrackteile weiterfliegen
+- Crash-Replay ohne HUD mit Zeitlupe beim Aufschlag, überspringbar per SKIP (unten rechts) oder Enter
+- Home-Screen mit Singleplayer und Multiplayer: private Server für bis zu 8 Spieler und eine Freundesliste
 - HUD mit IAS, ALT, VSI, Kursband, künstlichem Horizont und Navigation zum nächsten Flughafen
 - Prozeduraler Sound per Web Audio
 
@@ -90,6 +92,24 @@ npm run assets
 
 Kartendaten © OpenStreetMap-Mitwirkende, Lizenz ODbL. Höhendaten: SRTM über Mapzen Terrain Tiles.
 
+## Multiplayer
+
+Unter **MULTIPLAYER** im Home-Screen:
+
+- **Callsign und Freundescode:** Jedes Gerät bekommt beim ersten Start einen festen Freundescode (`XXXXX-XXXXX`). Den gibst du an Freunde weiter.
+- **Freunde:** Code eingeben, ADD FRIEND. Der andere sieht die Anfrage und muss sie annehmen. Danach siehst du, ob er online ist, solo fliegt oder auf einem Server ist.
+- **Privater Server:** CREATE SERVER erzeugt einen 6-stelligen Server-Code. Freunde können direkt über JOIN in der Freundesliste beitreten oder werden mit INVITE eingeladen. Andere brauchen den Code. Der Host wählt den Startort, jeder wählt sein Flugzeug, dann FLY.
+- **Synchronisation:** Die Flugzeuge der anderen werden mit 15 Updates pro Sekunde übertragen und geglättet dargestellt. Abgerissene Teile und Crashes werden übertragen, das Wrack zerfällt bei allen.
+
+Technik und Grenzen, ehrlich gesagt:
+
+- **Kein eigener Spielserver:** Die Seite läuft auf GitHub Pages, das kann keinen Server betreiben. Der Multiplayer läuft deshalb peer-to-peer über WebRTC ([PeerJS](https://peerjs.com)). Der „private Server“ läuft im Browser des Hosts. Schließt der Host den Tab, ist der Server weg.
+- **Öffentlicher Vermittlungsdienst:** Zum Verbinden wird der kostenlose PeerJS-Cloud-Dienst (`0.peerjs.com`) benutzt, dazu dessen TURN-Server, wenn eine direkte Verbindung nicht klappt. Dafür gibt es keine Verfügbarkeitsgarantie. Übertragen werden dort nur Codes, Callsigns und Verbindungsdaten.
+- **Keine Konten:** Freundesliste und Code liegen im `localStorage` des Geräts. Auf einem anderen Gerät oder nach dem Löschen der Website-Daten fängt man neu an.
+- **Keine Kollisionen:** Flugzeuge können nicht miteinander kollidieren.
+- **Vertrauen in andere Spieler:** Jeder Browser rechnet seine eigene Physik und meldet seine Position. Eingehende Daten werden geprüft und begrenzt, aber nicht gegen Schummeln abgesichert.
+- **Pause:** Auf einem Server läuft der eigene Flug weiter, während das Menü offen ist.
+
 ## Schadensmodell
 
 Beim Laden wird jedes Flugzeugmodell in Bauteile zerlegt. Die F-15E hat 12 Teile, die 747 hat 17. Jedes Teil hat eigene Kontaktpunkte, eine Festigkeit und einen Anteil an Auftrieb oder Schub.
@@ -132,6 +152,7 @@ Das ruft `blender_scripts/build_all.py` auf. Es erzeugt `f15e.glb`, `b747.glb`, 
 ```
 blender_scripts/   Blender-Generatoren (bpy) und Validierung
 public/models/     exportierte Modelle und Kartendaten
-src/engine/        Physik, Rendering, Kamera, Eingabe, Audio
-src/ui/            HUD, Touch-Bedienung, Menü, Dialoge
+src/engine/        Physik, Schaden, Wrackteile, Effekte, Replay, Rendering, Kamera, Eingabe, Audio
+src/net/           Multiplayer: Protokoll, Freunde, private Server (PeerJS)
+src/ui/            Home-Screen, Multiplayer-Menü, HUD, Touch-Bedienung, Menü, Dialoge
 ```

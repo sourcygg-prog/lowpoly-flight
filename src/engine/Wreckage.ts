@@ -244,6 +244,21 @@ export class Wreckage {
     return n;
   }
 
+  /** Drops the bodies of these parts; returns their groups. */
+  remove(parts: readonly ModelPart[]): Set<THREE.Object3D> {
+    const set = new Set(parts);
+    const groups = new Set<THREE.Object3D>();
+    for (let i = this.bodies.length - 1; i >= 0; i -= 1) {
+      const b = this.bodies[i];
+      if (set.has(b.part)) {
+        b.group.visible = true;
+        groups.add(b.group);
+        this.bodies.splice(i, 1);
+      }
+    }
+    return groups;
+  }
+
   /** Drops all bodies (the model reattaches the parts on reset). */
   clear(): void {
     for (const b of this.bodies) b.group.visible = true;

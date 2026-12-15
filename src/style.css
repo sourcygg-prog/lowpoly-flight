@@ -845,3 +845,217 @@ body {
   line-height: 1.4;
   color: var(--label);
 }
+
+/* ------------------------------------------------------------------ home + multiplayer */
+.home-modes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.btn.home-btn {
+  height: 72px;
+  font-size: 15px;
+  align-items: flex-start;
+  padding: 0 var(--s4);
+  gap: var(--s2);
+}
+
+.btn.home-btn .v {
+  font-size: 12px;
+}
+
+.field {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: 14px;
+  text-transform: uppercase;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+  pointer-events: auto;
+}
+
+.field:focus {
+  border-color: var(--line-strong);
+}
+
+.field::placeholder {
+  color: var(--label);
+}
+
+.dialog.mp {
+  width: min(640px, 100%);
+}
+
+.mp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.mp-code {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 0 var(--s2);
+}
+
+.mp-server {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.mp-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.mp-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+}
+
+.mp-item:first-child {
+  border-top: 0;
+}
+
+.mp-item .name {
+  flex: 1 1 120px;
+  font: 600 13px/1.2 var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-item .meta {
+  font-size: 12px;
+  color: var(--label);
+}
+
+.mp-item .acts {
+  display: flex;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.mp-empty {
+  padding: var(--s3);
+}
+
+.mp-msg {
+  line-height: 1.4;
+}
+
+.mp-spawns .btn {
+  min-width: 56px;
+}
+
+.mp-spawns .btn:disabled {
+  cursor: default;
+  color: var(--label);
+}
+
+.mp-spawns .btn.on {
+  color: var(--green);
+}
+
+.warn-text {
+  color: var(--red);
+}
+
+.caution-text {
+  color: var(--amber) !important;
+}
+
+.on-text {
+  color: var(--green) !important;
+}
+
+.tag.on {
+  color: var(--green);
+  border-color: var(--green);
+}
+
+.tag.caution {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.tag.warn {
+  color: var(--red);
+  border-color: var(--red);
+}
+
+/* name tags of other players */
+.mp-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mp-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: 600 11px/1 var(--mono);
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.mp-label .num {
+  color: var(--label);
+}
+
+/* ------------------------------------------------------------------ crash replay */
+.replay-tag {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--s4));
+  left: calc(var(--safe-l) + var(--s4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  width: 160px;
+}
+
+.replay-tag .bar {
+  height: 2px;
+  background: var(--line);
+}
+
+.replay-tag .bar div {
+  height: 100%;
+  width: 0;
+  background: var(--text);
+}
+
+.replay-skip {
+  position: absolute;
+  right: calc(var(--safe-r) + var(--s4));
+  bottom: calc(var(--safe-b) + var(--s4));
+  min-width: 120px;
+}

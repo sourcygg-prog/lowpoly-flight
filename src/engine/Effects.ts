@@ -10,6 +10,15 @@ import * as THREE from 'three';
 
 export type GroundHeight = (x: number, z: number) => number;
 
+/** One recorded effect call (vectors and colours are copies). */
+export type FxCall =
+  | { k: 'fire'; obj: THREE.Object3D | null; local: THREE.Vector3; size: number; seconds: number; fire: number; smoke: number }
+  | { k: 'explosion'; at: THREE.Vector3; vel: THREE.Vector3; size: number; color: THREE.Color }
+  | { k: 'sparks'; at: THREE.Vector3; vel: THREE.Vector3; n: number; spread: number }
+  | { k: 'scrape'; at: THREE.Vector3; speed: number; dt: number; surface: string }
+  | { k: 'splash'; at: THREE.Vector3; vel: THREE.Vector3; size: number }
+  | { k: 'trail'; at: THREE.Vector3; vel: THREE.Vector3; dt: number; dark: boolean };
+
 interface PoolOpts {
   count: number;
   geometry: THREE.BufferGeometry;
@@ -198,6 +207,8 @@ export class Effects {
   private time = 0;
   /** 0.5 on low quality, 1 otherwise */
   density = 1;
+  /** receives every effect call (crash replay recording) */
+  rec: ((call: FxCall) => void) | null = null;
 
   constructor() {
     this.group.name = 'Effects';
@@ -216,12 +227,14 @@ export class Effects {
 
   /** Long-burning fire (and smoke) attached to an object, e.g. a wreck piece. */
   attachFire(obj: THREE.Object3D | null, local: THREE.Vector3, size: number, seconds: number, fire = 1, smoke = 1): void {
+    this.rec?.({ k: 'fire', obj, local: local.clone(), size, seconds, fire, smoke });
     if (this.emitters.length > 24) this.emitters.shift();
     this.emitters.push({ obj, local: local.clone(), pos: new THREE.Vector3(), fire, smoke, size, until: this.time + seconds, acc: 0 });
   }
 
   /** Fire ball, smoke column, sparks and debris shards for an impact. */
   explosion(at: THREE.Vector3, vel: THREE.Vector3, size: number, debrisColor: THREE.Color): void {
+    this.rec?.({ k: 'explosion', at: at.clone(), vel: vel.clone(), size, color: debrisColor.clone() });
     const d = this.density * Math.min(1.5, Math.max(0.2, size / 10));
     const nFire = Math.round(40 * d);
     for (let i = 0; i < nFire; i += 1) {
@@ -239,7 +252,7 @@ export class Effects {
         5 + Math.random() * 5, size * 0.12, size * (0.45 + Math.random() * 0.25), -0.05, 0.5,
         SMOKE_DARK, SMOKE_END);
     }
-    this.sparkBurst(at, vel, Math.round(30 * d), 22);
+    this.sparks(at, vel, Math.round(30 * d), 22);
     const nShard = Math.round(36 * d);
     _c.copy(debrisColor);
     for (let i = 0; i < nShard; i += 1) {
@@ -253,6 +266,11 @@ export class Effects {
   }
 
   sparkBurst(at: THREE.Vector3, vel: THREE.Vector3, n: number, spread: number): void {
+    this.rec?.({ k: 'sparks', at: at.clone(), vel: vel.clone(), n, spread });
+    this.sparks(at, vel, n, spread);
+  }
+
+  private sparks(at: THREE.Vector3, vel: THREE.Vector3, n: number, spread: number): void {
     for (let i = 0; i < n; i += 1) {
       const r = rnd3(spread);
       this.spark.spawn(at.x, at.y + 0.2, at.z,
@@ -261,9 +279,10 @@ export class Effects {
     }
   }
 
-  /** Sparks and dust from metal sliding on the ground. */
+  /** Sparks and dust from metal sliding on the ground (dt < 0: always emit, used by replays). */
   scrape(at: THREE.Vector3, speed: number, dt: number, surface: string): void {
-    if (Math.random() > dt * 45 * this.density) return;
+    if (dt >= 0 && Math.random() > dt * 45 * this.density) return;
+    this.rec?.({ k: 'scrape', at: at.clone(), speed, dt: -1, surface });
     const paved = surface === 'runway';
     const vx = (Math.random() - 0.5) * 6;
     const vz = (Math.random() - 0.5) * 6;
@@ -278,6 +297,7 @@ export class Effects {
 
   /** Water spray from an impact or a ditching. */
   splash(at: THREE.Vector3, vel: THREE.Vector3, size: number): void {
+    this.rec?.({ k: 'splash', at: at.clone(), vel: vel.clone(), size });
     const n = Math.round(60 * this.density);
     for (let i = 0; i < n; i += 1) {
       const r = rnd3(size * 0.6);
@@ -289,9 +309,27 @@ export class Effects {
 
   /** Thin smoke trail from a damaged or separated engine. */
   trail(at: THREE.Vector3, vel: THREE.Vector3, dt: number, dark = true): void {
-    if (Math.random() > dt * 30 * this.density) return;
+    if (dt >= 0 && Math.random() > dt * 30 * this.density) return;
+    this.rec?.({ k: 'trail', at: at.clone(), vel: vel.clone(), dt: -1, dark });
     this.puff.spawn(at.x, at.y, at.z, vel.x * 0.05, vel.y * 0.05 + 0.5, vel.z * 0.05, 3 + Math.random() * 2,
       0.8, 4 + Math.random() * 2, -0.02, 0.4, dark ? SMOKE_DARK : SMOKE_LIGHT, SMOKE_END);
+  }
+
+  /** Re-issues a recorded call (replay). */
+  play(c: FxCall, timeLeft = -1): void {
+    switch (c.k) {
+      case 'fire': if (timeLeft !== 0) this.attachFire(c.obj, c.local, c.size, timeLeft > 0 ? timeLeft : c.seconds, c.fire, c.smoke); break;
+      case 'explosion': this.explosion(c.at, c.vel, c.size, c.color); break;
+      case 'sparks': this.sparkBurst(c.at, c.vel, c.n, c.spread); break;
+      case 'scrape': this.scrape(c.at, c.speed, c.dt, c.surface); break;
+      case 'splash': this.splash(c.at, c.vel, c.size); break;
+      case 'trail': this.trail(c.at, c.vel, c.dt, c.dark); break;
+    }
+  }
+
+  /** Stops emitters attached to any of these objects. */
+  detachFrom(objs: Set<THREE.Object3D>): void {
+    for (let i = this.emitters.length - 1; i >= 0; i -= 1) if (this.emitters[i].obj && objs.has(this.emitters[i].obj as THREE.Object3D)) this.emitters.splice(i, 1);
   }
 
   update(dt: number, ground: GroundHeight): void {

@@ -14,6 +14,16 @@ export interface MenuHandlers {
   invertPitch(v: boolean): void;
   quality(q: Quality): void;
   volume(v: number): void;
+  home(): void;
+  multiplayer(): void;
+  leaveServer(): void;
+}
+
+/** Shown in the pause menu while on a private server. */
+export interface MenuServerInfo {
+  code: string;
+  players: number;
+  host: boolean;
 }
 
 const KEYS: [string, string][] = [
@@ -37,6 +47,9 @@ export class Menu {
   private readonly body: HTMLElement;
   private readonly h: MenuHandlers;
   private open_ = false;
+  private headTitle!: HTMLElement;
+  private resetBtn!: HTMLButtonElement;
+  private resumeBtn!: HTMLButtonElement;
 
   constructor(parent: HTMLElement, handlers: MenuHandlers) {
     this.h = handlers;
@@ -50,19 +63,29 @@ export class Menu {
     onTap(resume, () => this.h.resume());
     this.body = el('div', 'body', dlg);
     const foot = el('footer', '', dlg);
+    const home = el('button', 'btn small', foot, 'HOME');
+    home.type = 'button';
+    onTap(home, () => this.h.home());
+    this.headTitle = head.querySelector('.title') as HTMLElement;
+    el('span', 'label', foot, 'P / ESC');
     const reset = el('button', 'btn small', foot, 'RESET FLIGHT');
     reset.type = 'button';
     onTap(reset, () => this.h.reset());
-    el('span', 'label', foot, 'P / ESC');
+    this.resetBtn = reset;
+    this.resumeBtn = resume;
   }
 
   get isOpen(): boolean {
     return this.open_;
   }
 
-  open(s: SettingsData, airports: Airport[], city = '', credit = ''): void {
+  /** @param flying false when opened from the home screen (settings only) */
+  open(s: SettingsData, airports: Airport[], city = '', credit = '', server: MenuServerInfo | null = null, flying = true): void {
     this.open_ = true;
-    this.render(s, airports, city, credit);
+    this.headTitle.textContent = flying ? (server ? 'MENU' : 'PAUSED') : 'SETTINGS';
+    this.resumeBtn.textContent = flying ? 'RESUME' : 'DONE';
+    toggleClass(this.resetBtn, 'hidden', !flying);
+    this.render(s, airports, city, credit, server, flying);
     toggleClass(this.root, 'hidden', false);
   }
 
@@ -71,9 +94,25 @@ export class Menu {
     toggleClass(this.root, 'hidden', true);
   }
 
-  private render(s: SettingsData, airports: Airport[], city: string, credit: string): void {
+  private render(s: SettingsData, airports: Airport[], city: string, credit: string, server: MenuServerInfo | null, flying: boolean): void {
     const b = this.body;
     b.replaceChildren();
+
+    if (server) {
+      const sec = el('div', 'section', b);
+      const l = el('div', 'label', sec);
+      el('span', '', l, 'PRIVATE SERVER');
+      el('span', '', l, 'THE FLIGHT CONTINUES WHILE THIS MENU IS OPEN');
+      const row = el('div', 'mp-row', sec);
+      el('span', 'num mp-code', row, server.code);
+      el('span', 'label', row, `${server.players} / 8 PLAYERS${server.host ? ' · YOU ARE HOST' : ''}`);
+      const mp = el('button', 'btn small', row, 'FRIENDS + INVITES');
+      mp.type = 'button';
+      onTap(mp, () => this.h.multiplayer());
+      const lv = el('button', 'btn small', row, server.host ? 'CLOSE SERVER' : 'LEAVE');
+      lv.type = 'button';
+      onTap(lv, () => this.h.leaveServer());
+    }
 
     // aircraft
     const secA = el('div', 'section', b);
@@ -82,7 +121,7 @@ export class Menu {
       (id) => this.h.aircraft(id as AircraftId));
 
     // spawn airport
-    const secB = el('div', 'section', b);
+    const secB = el('div', `section${flying ? '' : ' hidden'}`, b);
     const lb = el('div', 'label', secB);
     el('span', '', lb, 'SPAWN AIRPORT');
     el('span', '', lb, 'RWY  LENGTH  ELEV');

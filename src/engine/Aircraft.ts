@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { AircraftConfig } from './AircraftConfig';
-import type { FlightPhysics } from './FlightPhysics';
 import { PART_DEFS, hullPoints, type Anchors, type PartCollider, type PartDef } from './Damage';
 import { DEG } from './math';
 
@@ -32,6 +31,16 @@ export interface ModelPart {
 
 const GEAR_NAMES = ['gear_front', 'gear_main_l', 'gear_main_r'] as const;
 
+/** What the model needs to pose itself (the local flight physics, or a remote player). */
+export interface PoseSource {
+  renderPose(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void;
+  readonly deflection: { pitch: number; roll: number; yaw: number };
+  readonly flapsDeg: number;
+  readonly gearPos: number;
+  readonly spool: number;
+  readonly abLevel: number;
+}
+
 /**
  * Visual aircraft built from the Blender export, split into structural parts.
  *
@@ -51,7 +60,7 @@ export class AircraftModel {
   private fanAngle = 0;
   private time = 0;
 
-  constructor(gltf: GLTF, cfg: AircraftConfig, envMap: THREE.Texture | null) {
+  constructor(gltf: Pick<GLTF, 'scene'>, cfg: AircraftConfig, envMap: THREE.Texture | null) {
     this.cfg = cfg;
     const scene = gltf.scene;
     scene.updateMatrixWorld(true);
@@ -335,7 +344,7 @@ export class AircraftModel {
     a.obj.quaternion.copy(a.rest).multiply(_q.setFromAxisAngle(AXIS_X, angle));
   }
 
-  update(phys: FlightPhysics, dt: number): void {
+  update(phys: PoseSource, dt: number): void {
     phys.renderPose(this.root.position, this.root.quaternion);
     this.time += dt;
     const d = this.cfg.deflection;

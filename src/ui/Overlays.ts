@@ -123,3 +123,52 @@ export class CrashDialog {
     toggleClass(this.root, 'hidden', true);
   }
 }
+
+/** Shown during the crash replay: progress tag and a skip button (bottom right). */
+export class ReplayOverlay {
+  readonly root: HTMLElement;
+  private readonly fill: HTMLElement;
+  private onSkip: (() => void) | null = null;
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (!this.onSkip) return;
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space' || e.code === 'Escape' || e.code === 'KeyR') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.skip();
+    }
+  };
+
+  constructor(parent: HTMLElement) {
+    this.root = el('div', 'hidden', parent);
+    const tag = el('div', 'panel replay-tag', this.root);
+    el('span', 'label', tag, 'CRASH REPLAY');
+    const bar = el('div', 'bar', tag);
+    this.fill = el('div', '', bar);
+    const skip = el('button', 'btn replay-skip', this.root, 'SKIP');
+    skip.type = 'button';
+    el('span', 'v', skip, 'ENTER');
+    onTap(skip, () => this.skip());
+    window.addEventListener('keydown', this.onKey, { capture: true });
+  }
+
+  show(onSkip: () => void): void {
+    this.onSkip = onSkip;
+    this.fill.style.width = '0%';
+    toggleClass(this.root, 'hidden', false);
+  }
+
+  progress(f: number): void {
+    this.fill.style.width = `${Math.round(Math.min(1, Math.max(0, f)) * 100)}%`;
+  }
+
+  private skip(): void {
+    const fn = this.onSkip;
+    this.onSkip = null;
+    fn?.();
+  }
+
+  hide(): void {
+    this.onSkip = null;
+    toggleClass(this.root, 'hidden', true);
+  }
+}

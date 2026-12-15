@@ -9,6 +9,11 @@ import { Clouds } from './Clouds';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
 import { Wreckage, type WreckBody } from './Wreckage';
+import { ReplayPlayer, ReplayRecorder } from './Replay';
+import { RemotePlayers, SEND_HZ } from './Remote';
+import { Net, type RoomSession } from '../net/Net';
+import { STATE_LEN, type AcId, type RoomEvent } from '../net/Protocol';
+import { HomeScreen, MultiplayerScreen } from '../ui/Home';
 import { FlightPhysics, FLAP_STOPS, type ControlInput } from './FlightPhysics';
 import { Input, type GameAction } from './Input';
 import { loadSettings, saveSettings, type SettingsData } from './Settings';
@@ -17,7 +22,7 @@ import { M_TO_FT, M_TO_NM, MS_TO_FPM, MS_TO_KT, clamp, wrap360 } from './math';
 import { Hud, type HudState } from '../ui/Hud';
 import { TouchControls } from '../ui/TouchControls';
 import { Menu } from '../ui/Menu';
-import { CrashDialog, LoadingScreen, StartDialog } from '../ui/Overlays';
+import { CrashDialog, LoadingScreen, ReplayOverlay, StartDialog } from '../ui/Overlays';
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const RAD = 180 / Math.PI;
@@ -66,6 +71,23 @@ export class Game {
   private readonly camFocus = new THREE.Vector3();
   private readonly camHeading = new THREE.Quaternion();
   private wreckFocus: WreckBody | null = null;
+  // crash replay
+  private readonly recorders = new Map<AircraftId, ReplayRecorder>();
+  private recorder: ReplayRecorder | null = null;
+  private readonly replay = new ReplayPlayer();
+  private replayUi!: ReplayOverlay;
+  private replayDone = false;
+  private crashRecT = 0;
+  private readonly crashPoint = new THREE.Vector3();
+  private readonly replayCam = { position: new THREE.Vector3(), target: new THREE.Vector3() };
+  // home + multiplayer
+  private home!: HomeScreen;
+  private mpScreen: MultiplayerScreen | null = null;
+  private net: Net | null = null;
+  private remote!: RemotePlayers;
+  private readonly pristine = new Map<AircraftId, THREE.Group>();
+  private sendAcc = 0;
+  private readonly stateBuf: number[] = new Array(STATE_LEN).fill(0);
   private switching = false;
   private readonly controls: ControlInput = { pitch: 0, roll: 0, yaw: 0, throttle: 0, brakes: false };
 
@@ -135,18 +157,7 @@ export class Game {
     document.addEventListener('dblclick', (e) => e.preventDefault());
 
     loading.hide();
-    const start = new StartDialog(this.ui, () => {
-      start.hide();
-      this.audio.unlock();
-      this.started = true;
-      this.paused = false;
-      this.hud.setVisible(true);
-      this.touch.setVisible(true);
-    });
-    start.set(this.physics.cfg.name, this.spawnLabel(this.settings.airportId), this.world.terrain.meta.attribution,
-      this.settings.airportId === AIR_START ? 'ENGINE RUNNING, 1500 FT AGL' : 'ENGINE OFF, BRAKES FREE');
-    this.hud.setVisible(false);
-    this.touch.setVisible(false);
+    this.showHome();
 
     this.last = performance.now();
     this.renderer.setAnimationLoop((t) => this.frame(t));
@@ -171,20 +182,45 @@ export class Game {
       else this.onAction(a);
     };
     this.crashDlg = new CrashDialog(this.ui, () => this.spawn(this.settings.airportId));
+    this.replayUi = new ReplayOverlay(this.ui);
+    this.remote = new RemotePlayers(this.scene, this.ui, {
+      makeModel: (ac) => this.makeRemoteModel(ac),
+      breakApart: (model, vel, omegaW, point) => this.breakApart(model, vel, omegaW, point),
+      loosePart: (model, part, vel) => {
+        model.root.updateMatrixWorld(true);
+        const pt = model.part(part)?.pivot.clone().applyMatrix4(model.root.matrixWorld) ?? model.root.position.clone();
+        this.loosePart(model, part, pt, vel, 'REMOTE', false);
+      },
+      restore: (model) => this.restoreModel(model),
+    });
+    this.home = new HomeScreen(this.ui, {
+      singleplayer: () => this.startSingleplayer(),
+      multiplayer: () => this.openMultiplayer(),
+      settings: () => {
+        this.home.hide();
+        this.openMenu(false);
+      },
+      aircraft: (id) => this.chooseAircraft(id),
+    });
     this.menu = new Menu(this.ui, {
       resume: () => this.closeMenu(),
       reset: () => {
         this.spawn(this.settings.airportId);
         this.closeMenu();
       },
-      aircraft: (id) => {
-        if (id === this.settings.aircraft || this.switching) return;
-        this.settings.aircraft = id;
-        saveSettings(this.settings);
-        void this.selectAircraft(id).then(() => {
-          this.applyQuality();
-          this.spawn(this.settings.airportId);
-        });
+      aircraft: (id) => this.chooseAircraft(id),
+      home: () => {
+        this.closeMenu();
+        this.leaveServer();
+        this.showHome();
+      },
+      multiplayer: () => {
+        this.menu.close();
+        this.openMultiplayer();
+      },
+      leaveServer: () => {
+        this.leaveServer();
+        this.closeMenu();
       },
       airport: (id) => {
         this.settings.airportId = id;
@@ -245,9 +281,10 @@ export class Game {
       const cfg = AIRCRAFT[id];
       let model = this.models.get(id);
       if (!model) {
-        const gltf = await this.loader.loadAsync(`${BASE}${cfg.model}`);
-        model = new AircraftModel(gltf, cfg, this.envMap);
+        const scene = await this.loadPristine(id);
+        model = new AircraftModel({ scene: scene.clone(true) }, cfg, this.envMap);
         this.models.set(id, model);
+        this.recorders.set(id, new ReplayRecorder(model));
       }
       if (this.model) {
         this.clearWreck();
@@ -257,6 +294,11 @@ export class Game {
       this.scene.add(model.root);
       this.physics = new FlightPhysics(cfg, model.gearPoints, model.colliders());
       this.hud?.setAfterburnerCell(cfg.afterburnerThrust > 0);
+      this.recorder = this.recorders.get(id) ?? null;
+      this.recorder?.clear();
+      const rec = this.recorder;
+      this.fx.rec = rec ? (c) => rec.logFx(c) : null;
+      this.session?.sendEvent({ k: 'ac', ac: id });
     } finally {
       this.switching = false;
     }
@@ -275,12 +317,14 @@ export class Game {
   }
 
   /** Airborne start south-west of the city, heading for its centre at 1500 ft above ground. */
-  private spawnAir(): void {
+  private spawnAir(slot = 0): void {
     const [cx, cz] = this.world.terrain.meta.city.centroid;
     const cfg = this.physics.cfg;
     const dir = new THREE.Vector3(0.62, 0, -0.78).normalize(); // toward NNE
-    const pos = new THREE.Vector3(cx, 0, cz).addScaledVector(dir, -7000);
-    pos.y = this.world.terrain.height(pos.x, pos.z) + 460;
+    // other players of a server fly in a loose echelon to the right
+    const pos = new THREE.Vector3(cx, 0, cz).addScaledVector(dir, -7000 - slot * 90)
+      .addScaledVector(new THREE.Vector3(-dir.z, 0, dir.x), slot * 140);
+    pos.y = this.world.terrain.height(pos.x, pos.z) + 460 + slot * 25;
     const heading = Math.atan2(dir.x, -dir.z);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading);
     const fast = cfg.id === 'f15e';
@@ -289,11 +333,27 @@ export class Game {
   }
 
   private clearWreck(): void {
-    this.wreck?.clear();
-    this.fx.clear();
-    this.model?.reassemble();
+    this.replay.stop();
+    this.replayUi?.hide();
+    if (this.model && this.session) {
+      this.restoreModel(this.model);
+    } else {
+      this.wreck?.clear();
+      this.fx.clear();
+      this.model?.reassemble();
+    }
     this.wreckFocus = null;
     this.crashT = -1;
+    this.replayDone = false;
+    this.recorder?.clear();
+  }
+
+  /** Takes a model's pieces out of the wreckage and effects and reassembles it. */
+  private restoreModel(model: AircraftModel): void {
+    const groups = this.wreck.remove(model.parts);
+    groups.add(model.root);
+    this.fx.detachFrom(groups);
+    model.reassemble();
   }
 
   private spawn(id: string): void {
@@ -303,13 +363,17 @@ export class Game {
     this.crashDlg.hide();
     this.crashShown = false;
     this.hud.setAfterburnerCell(this.physics.cfg.afterburnerThrust > 0);
+    this.hud.setVisible(this.started);
+    this.touch.setVisible(this.started);
+    this.session?.sendEvent({ k: 'reset' });
+    const slot = this.session ? this.session.slot : 0;
     if (id === AIR_START) {
-      this.spawnAir();
+      this.spawnAir(slot);
       this.hud.flash(`${this.spawnLabel(id)}  GEAR UP`, 'info', 5);
       return;
     }
     const ap = this.airport(id);
-    const { position, quaternion } = this.world.runwayStart(ap, this.physics.cfg.id === 'b747' ? 130 : 80);
+    const { position, quaternion } = this.world.runwayStart(ap, (this.physics.cfg.id === 'b747' ? 130 : 80) + (slot % 4) * 140);
     this.physics.reset(position, quaternion);
     this.input.throttle = 0;
     this.hud.flash(`${this.airportLabel(ap)}  ENGINE OFF`, 'info', 5);
@@ -317,7 +381,7 @@ export class Game {
 
   // ------------------------------------------------------------------ actions
   private onAction(a: GameAction): void {
-    if (!this.started) return;
+    if (!this.started || this.replay.active) return;
     if (a === 'pause') {
       if (this.menu.isOpen) this.closeMenu();
       else this.openMenu();
@@ -352,16 +416,20 @@ export class Game {
     }
   }
 
-  private openMenu(): void {
-    this.paused = true;
+  private openMenu(flying = true): void {
+    // on a server the world keeps running for everybody else, so the own flight does too
+    if (!this.session || !flying) this.paused = true;
     this.input.clearAxes();
-    this.menu.open(this.settings, this.world.airports, this.world.terrain.meta.city.name, this.world.terrain.meta.attribution);
+    const s = this.session;
+    this.menu.open(this.settings, this.world.airports, this.world.terrain.meta.city.name, this.world.terrain.meta.attribution,
+      s && flying ? { code: s.code, players: s.players.length, host: s.isHost } : null, flying);
   }
 
   private closeMenu(): void {
     this.menu.close();
     this.paused = !this.started;
     this.last = performance.now();
+    if (!this.started && !this.mpScreen?.visible) this.home.show(this.settings.aircraft, this.world.terrain.meta.attribution);
   }
 
   private resize(): void {
@@ -384,6 +452,16 @@ export class Game {
     c.yaw = input.yaw;
     c.throttle = input.throttle;
     c.brakes = input.brakes;
+    if (this.menu.isOpen || this.mpScreen?.visible) {
+      c.pitch = 0;
+      c.roll = 0;
+      c.yaw = 0;
+    }
+
+    if (this.replay.active) {
+      this.replayFrame(dt);
+      return;
+    }
 
     if (!this.paused && !this.switching) p.update(dt, c, this.world);
 
@@ -409,10 +487,10 @@ export class Game {
     const simDt = this.paused ? 0 : dt;
     if (p.crashed) {
       this.crashT += simDt;
-      const wait = p.breakup ? 4 : 2.5;
+      const wait = p.breakup ? 3 : 1.5;
       if (!this.crashShown && this.crashT > wait) {
-        this.crashShown = true;
-        this.crashDlg.show(p.lost.size > 0 ? `${p.crashReason} · ${p.lost.size} PARTS LOST` : p.crashReason);
+        if (!this.replayDone && this.startReplay()) return;
+        this.showCrashDialog();
       }
     }
 
@@ -428,6 +506,8 @@ export class Game {
       if (b.trail && !b.sleeping && !b.sunk && b.vel.lengthSq() > 25) this.fx.trail(b.group.position, b.vel, simDt, b.trail === 'fire');
     }
     this.fx.update(simDt, (x, z) => this.world.terrain.height(x, z));
+    if (this.started && !this.replayDone) this.recorder?.step(simDt);
+    this.netFrame(dt);
 
     const cfg = p.cfg;
     let focus = m.root.position;
@@ -451,6 +531,7 @@ export class Game {
     const cam = this.rig.camera;
     this.atmosphere.update(cam.position, focus);
     this.world.city.update(cam.position.x, cam.position.z);
+    this.remote.update(dt, cam, this.canvas.clientWidth, this.canvas.clientHeight);
 
     if (this.started) {
       this.hud.update(this.hudState(), dt);
@@ -483,48 +564,66 @@ export class Game {
 
   // ------------------------------------------------------------------ damage
   private onPartLost(id: string, label: string, point: THREE.Vector3, vel: THREE.Vector3, cause: string): void {
-    const p = this.physics;
-    const part = this.model.detach(id, this.scene);
-    const role = part?.def.role ?? 'gear';
-    if (part) {
-      const spin = role === 'gear' ? 1.5 : role === 'engine' ? 2.5 : 4;
-      _w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spin * 2);
-      // parts torn off in flight fall back and away from the aircraft
-      _v.copy(vel);
-      if (!p.onGround && cause !== 'GEAR COLLAPSE') _v.multiplyScalar(0.92).add(_w.clone().multiplyScalar(1.5));
-      const body = this.wreck.add(part, _v, _w, role === 'engine' || role === 'wing' ? 'fire' : null);
-      if (role === 'wing' || role === 'engine') {
-        // burning fuel at the break on the aircraft and on the separated piece
-        this.fx.attachFire(this.model.root, part.pivot.clone().multiplyScalar(role === 'wing' ? 0.35 : 1), p.cfg.id === 'b747' ? 2.6 : 1.6, 40, 0.8, 1);
-        this.fx.attachFire(body.group, new THREE.Vector3(), p.cfg.id === 'b747' ? 2.2 : 1.4, 30, 0.6, 1);
-      }
-    }
+    this.loosePart(this.model, id, point, vel, cause, true);
     if (cause === 'GEAR COLLAPSE') {
       if (id === 'gear_front') this.hud.flash('GEAR COLLAPSE', 'warn', 5);
     } else {
       this.hud.flash(`${label} LOST`, 'warn', 5);
     }
+    this.session?.sendEvent({ k: 'part', part: id, vel: [vel.x, vel.y, vel.z] });
+  }
+
+  /** Separates one part of a model (own aircraft or another player's) into the wreckage. */
+  private loosePart(model: AircraftModel, id: string, point: THREE.Vector3, vel: THREE.Vector3, cause: string, local: boolean): void {
+    const part = model.detach(id, this.scene);
+    const role = part?.def.role ?? 'gear';
+    const big = model.cfg.id === 'b747';
+    if (part) {
+      const spin = role === 'gear' ? 1.5 : role === 'engine' ? 2.5 : 4;
+      _w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spin * 2);
+      // parts torn off in flight fall back and away from the aircraft
+      _v.copy(vel);
+      const inFlight = local ? !this.physics.onGround : vel.lengthSq() > 900;
+      if (inFlight && cause !== 'GEAR COLLAPSE') _v.multiplyScalar(0.92).add(_w.clone().multiplyScalar(1.5));
+      const body = this.wreck.add(part, _v, _w, role === 'engine' || role === 'wing' ? 'fire' : null);
+      if (role === 'wing' || role === 'engine') {
+        // burning fuel at the break on the aircraft and on the separated piece
+        this.fx.attachFire(model.root, part.pivot.clone().multiplyScalar(role === 'wing' ? 0.35 : 1), big ? 2.6 : 1.6, 40, 0.8, 1);
+        this.fx.attachFire(body.group, new THREE.Vector3(), big ? 2.2 : 1.4, 30, 0.6, 1);
+      }
+    }
     this.fx.sparkBurst(point, vel, role === 'gear' ? 10 : 24, 10);
     if (cause !== 'OVERSPEED') this.fx.explosion(point, vel, role === 'wing' || role === 'engine' ? 4 : 2, part?.color ?? new THREE.Color('#9AA0A6'));
-    this.audio.touchdown(role === 'gear' ? 0.5 : 0.8);
+    if (local || point.distanceTo(this.rig.camera.position) < 3000) this.audio.touchdown(role === 'gear' ? 0.5 : 0.8);
   }
 
   private onCrash(breakup: boolean, point: THREE.Vector3): void {
     const p = this.physics;
     const m = this.model;
     this.crashT = 0;
+    this.crashRecT = this.recorder?.time ?? 0;
+    this.crashPoint.copy(point);
     this.audio.impact();
     const heading = Math.atan2(p.crashVel.x, -p.crashVel.z);
     this.camHeading.setFromAxisAngle(_up.set(0, 1, 0), -(Number.isFinite(heading) && p.crashVel.lengthSq() > 1 ? heading : 0));
     this.camFocus.copy(m.root.position);
+    const omegaW = p.crashOmega.clone().applyQuaternion(m.root.quaternion);
+    this.session?.sendEvent({
+      k: 'crash', breakup, reason: p.crashReason,
+      vel: [p.crashVel.x, p.crashVel.y, p.crashVel.z], omega: [omegaW.x, omegaW.y, omegaW.z], point: [point.x, point.y, point.z],
+    });
     if (!breakup) return;
+    this.breakApart(m, p.crashVel, omegaW, point);
+    this.wreckFocus = this.wreck.main();
+    if (this.rig.mode === 'cockpit') this.rig.mode = 'chase';
+  }
 
-    // the airframe comes apart: every remaining piece becomes debris
-    const big = p.cfg.id === 'b747';
-    const speed = p.crashVel.length();
+  /** The airframe comes apart: every remaining piece of the model becomes debris. */
+  private breakApart(m: AircraftModel, crashVel: THREE.Vector3, omegaW: THREE.Vector3, point: THREE.Vector3): void {
+    const big = m.cfg.id === 'b747';
+    const speed = crashVel.length();
     this.world.ground(point.x, point.z, _sample);
     const water = _sample.surface === 'water';
-    const omegaW = p.crashOmega.clone().applyQuaternion(m.root.quaternion);
     m.root.updateMatrixWorld(true);
     for (const part of m.parts) {
       if (part.detached) continue;
@@ -532,7 +631,7 @@ export class Game {
       const piece = m.detach(part.def.id, this.scene);
       if (!piece) continue;
       // energy goes into the ground; the rest scatters the pieces
-      _v.crossVectors(omegaW, r).add(p.crashVel).multiplyScalar(part.def.role === 'core' ? 0.55 : 0.7);
+      _v.crossVectors(omegaW, r).add(crashVel).multiplyScalar(part.def.role === 'core' ? 0.55 : 0.7);
       const scatter = Math.min(speed * 0.22, 30) * (part.def.role === 'core' ? 0.3 : 1);
       _v.x += (Math.random() - 0.5) * scatter + r.x * 0.15 * scatter / Math.max(1, r.length());
       _v.z += (Math.random() - 0.5) * scatter + r.z * 0.15 * scatter / Math.max(1, r.length());
@@ -545,11 +644,267 @@ export class Game {
         this.fx.attachFire(body.group, new THREE.Vector3(), s, 35 + Math.random() * 25, 1, 1);
       }
     }
-    this.wreckFocus = this.wreck.main();
-    if (this.rig.mode === 'cockpit') this.rig.mode = 'chase';
     const size = (big ? 24 : 13) * Math.min(1.4, 0.5 + speed / 80);
-    if (water) this.fx.splash(point, p.crashVel, size * 1.4);
-    else this.fx.explosion(point, p.crashVel, size, m.parts[m.parts.length - 1]?.color ?? new THREE.Color('#9AA0A6'));
+    if (water) this.fx.splash(point, crashVel, size * 1.4);
+    else this.fx.explosion(point, crashVel, size, m.parts[m.parts.length - 1]?.color ?? new THREE.Color('#9AA0A6'));
+  }
+
+  // ------------------------------------------------------------------ crash replay
+  private startReplay(): boolean {
+    const rec = this.recorder;
+    if (!rec || this.paused) return false;
+    const p = this.physics;
+    const ok = this.replay.start(rec, this.fx, this.scene, this.crashRecT, this.crashPoint, p.crashVel,
+      p.cfg.chaseDistance, (x, z) => {
+        // ground or roof right around the camera spot
+        let h = -Infinity;
+        for (const [dx, dz] of [[0, 0], [15, 0], [-15, 0], [0, 15], [0, -15]]) {
+          h = Math.max(h, this.world.terrain.height(x + dx, z + dz), this.world.obstacleTop(x + dx, z + dz, -1e9));
+        }
+        return h;
+      });
+    if (!ok) return false;
+    this.hud.setVisible(false);
+    this.touch.setVisible(false);
+    this.remote.setVisible(false);
+    this.replayUi.show(() => this.endReplay());
+    return true;
+  }
+
+  private replayFrame(dt: number): void {
+    const cam = this.rig.camera;
+    const running = this.replay.update(dt, this.replayCam, (x, z) => this.world.terrain.height(x, z));
+    this.replayUi.progress(this.replay.progress);
+    cam.position.copy(this.replayCam.position);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(this.replayCam.target);
+    if (Math.abs(cam.fov - 50) > 0.01 || cam.near !== 0.5) {
+      cam.fov = 50;
+      cam.near = 0.5;
+      cam.updateProjectionMatrix();
+    }
+    this.atmosphere.update(cam.position, this.replayCam.target);
+    this.world.city.update(cam.position.x, cam.position.z);
+    this.remote.update(dt, cam, this.canvas.clientWidth, this.canvas.clientHeight);
+    this.netFrame(dt);
+    this.audio.update({
+      spool: 0, thrustFrac: 0, afterburner: 0, airspeed: 0, stallWarning: false, engineRunning: false,
+      jet: this.physics.cfg.id === 'f15e' ? 'fighter' : 'airliner', cockpit: false, paused: true,
+    });
+    this.renderer.render(this.scene, cam);
+    if (!running) this.endReplay();
+  }
+
+  private endReplay(): void {
+    this.replay.stop();
+    this.replayUi.hide();
+    this.replayDone = true;
+    this.remote.setVisible(true);
+    this.rig.snap();
+    this.showCrashDialog();
+  }
+
+  private showCrashDialog(): void {
+    const p = this.physics;
+    this.crashShown = true;
+    this.crashDlg.show(p.lost.size > 0 ? `${p.crashReason} · ${p.lost.size} PARTS LOST` : p.crashReason);
+  }
+
+  // ------------------------------------------------------------------ home + multiplayer
+  private get session(): RoomSession | null {
+    return this.net?.session ?? null;
+  }
+
+  private showHome(): void {
+    this.started = false;
+    this.paused = true;
+    this.clearWreck();
+    this.crashDlg.hide();
+    this.hud.setVisible(false);
+    this.touch.setVisible(false);
+    this.mpScreen?.hide();
+    this.net?.setPresence('menu');
+    this.home.show(this.settings.aircraft, this.world.terrain.meta.attribution);
+  }
+
+  private beginFlight(): void {
+    this.audio.unlock();
+    this.started = true;
+    this.paused = false;
+    this.last = performance.now();
+    this.home.hide();
+    this.mpScreen?.hide();
+    this.hud.setVisible(true);
+    this.touch.setVisible(true);
+  }
+
+  private startSingleplayer(): void {
+    this.home.hide();
+    this.leaveServer();
+    this.net?.setPresence('solo');
+    this.spawn(this.settings.airportId);
+    const start = new StartDialog(this.ui, () => {
+      start.hide();
+      this.beginFlight();
+    });
+    start.set(this.physics.cfg.name, this.spawnLabel(this.settings.airportId), this.world.terrain.meta.attribution,
+      this.settings.airportId === AIR_START ? 'ENGINE RUNNING, 1500 FT AGL' : 'ENGINE OFF, BRAKES FREE');
+  }
+
+  private chooseAircraft(id: AircraftId): void {
+    if (id === this.settings.aircraft || this.switching) return;
+    this.settings.aircraft = id;
+    saveSettings(this.settings);
+    this.mpScreen?.setAircraft(id);
+    void this.selectAircraft(id).then(() => {
+      this.applyQuality();
+      this.spawn(this.started ? this.settings.airportId : this.session?.spawn ?? this.settings.airportId);
+    });
+  }
+
+  private spawnList(): [string, string][] {
+    return [...this.world.airports.map((a): [string, string] => [a.id, a.id]), [AIR_START, 'AIR']];
+  }
+
+  private openMultiplayer(): void {
+    this.home.hide();
+    if (!this.net) {
+      const net = new Net();
+      this.net = net;
+      this.mpScreen = new MultiplayerScreen(this.ui, net, {
+        back: () => {
+          this.mpScreen?.hide();
+          if (this.started) this.closeMenu();
+          else this.home.show(this.settings.aircraft, this.world.terrain.meta.attribution);
+        },
+        create: () => void this.createServer(),
+        join: (code) => void this.joinServer(code),
+        fly: () => this.flyOnServer(),
+        leave: () => this.leaveServer(),
+        spawn: (id) => this.session?.setSpawn(id),
+        aircraft: (id) => this.chooseAircraft(id),
+      });
+      net.onChange = () => this.mpScreen?.render();
+      net.onInvite = (inv) => {
+        if (this.started) this.hud.flash(`${inv.name} INVITES YOU · MENU`, 'info', 6);
+      };
+    }
+    this.mpScreen?.setSpawns(this.spawnList());
+    this.mpScreen?.setAircraft(this.settings.aircraft);
+    if (this.mpScreen) this.mpScreen.flying = this.started;
+    this.mpScreen?.show();
+    void this.net.start();
+  }
+
+  private wireSession(s: RoomSession): void {
+    s.onState = (id, d) => this.remote.state(id, d);
+    s.onEvent = (id, e: RoomEvent) => this.remote.event(id, e);
+    s.onRoster = () => {
+      this.remote.sync(s.players, s.me);
+      this.mpScreen?.render();
+    };
+    s.onClosed = (reason) => {
+      this.remote.clear();
+      if (reason) {
+        if (this.started) this.hud.flash(reason, 'warn', 6);
+        this.mpScreen?.setServerMessage(reason);
+      }
+      this.mpScreen?.render();
+    };
+    this.remote.sync(s.players, s.me);
+  }
+
+  private async createServer(): Promise<void> {
+    if (!this.net || !this.mpScreen) return;
+    this.mpScreen.setServerMessage('CREATING SERVER ...', true);
+    try {
+      const spawn = this.settings.airportId;
+      const s = await this.net.createRoom(spawn, this.settings.aircraft as AcId);
+      this.wireSession(s);
+      this.mpScreen.setServerMessage('');
+    } catch (e) {
+      this.mpScreen.setServerMessage((e as Error).message);
+    }
+  }
+
+  private async joinServer(input: string): Promise<void> {
+    if (!this.net || !this.mpScreen) return;
+    const code = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 6) {
+      this.mpScreen.setServerMessage('A SERVER CODE HAS 6 CHARACTERS');
+      return;
+    }
+    this.mpScreen.setServerMessage(`JOINING ${code} ...`, true);
+    try {
+      const s = await this.net.joinRoom(code, this.settings.aircraft as AcId);
+      this.net.dismissInvite(code);
+      this.wireSession(s);
+      this.mpScreen.setServerMessage('');
+      if (this.started) {
+        this.spawn(s.spawn);
+        this.mpScreen.flying = true;
+      }
+    } catch (e) {
+      this.mpScreen.setServerMessage((e as Error).message);
+    }
+  }
+
+  private flyOnServer(): void {
+    const s = this.session;
+    if (!s) return;
+    if (!this.started) {
+      this.spawn(s.spawn);
+      this.beginFlight();
+      this.hud.flash(`SERVER ${s.code} · ${s.players.length} PLAYERS`, 'info', 5);
+    } else {
+      this.mpScreen?.hide();
+      this.closeMenu();
+    }
+  }
+
+  private leaveServer(): void {
+    const s = this.session;
+    if (!s) return;
+    s.leave();
+    this.remote.clear();
+    this.mpScreen?.render();
+  }
+
+  /** Sends the own state to the server at a fixed rate. */
+  private netFrame(dt: number): void {
+    const s = this.session;
+    if (!s || !this.started) return;
+    this.sendAcc += dt;
+    if (this.sendAcc < 1 / SEND_HZ) return;
+    this.sendAcc = 0;
+    const p = this.physics;
+    const d = this.stateBuf;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    d[0] = r4(performance.now() / 1000);
+    d[1] = r2(p.pos.x); d[2] = r2(p.pos.y); d[3] = r2(p.pos.z);
+    d[4] = r4(p.quat.x); d[5] = r4(p.quat.y); d[6] = r4(p.quat.z); d[7] = r4(p.quat.w);
+    d[8] = r2(p.vel.x); d[9] = r2(p.vel.y); d[10] = r2(p.vel.z);
+    d[11] = r2(p.gearCollapsed ? 0 : p.gearPos); d[12] = r2(p.flapsDeg); d[13] = r2(p.abLevel); d[14] = r2(p.spool);
+    d[15] = r2(p.deflection.pitch); d[16] = r2(p.deflection.roll); d[17] = r2(p.deflection.yaw);
+    d[18] = (p.crashed ? 1 : 0) | (p.breakup ? 2 : 0);
+    s.sendState(d);
+  }
+
+  private async loadPristine(id: AircraftId): Promise<THREE.Group> {
+    let scene = this.pristine.get(id);
+    if (!scene) {
+      const gltf = await this.loader.loadAsync(`${BASE}${AIRCRAFT[id].model}`);
+      scene = gltf.scene;
+      scene.updateMatrixWorld(true);
+      this.pristine.set(id, scene);
+    }
+    return scene;
+  }
+
+  private async makeRemoteModel(ac: AcId): Promise<AircraftModel> {
+    const scene = await this.loadPristine(ac);
+    return new AircraftModel({ scene: scene.clone(true) }, AIRCRAFT[ac], this.envMap);
   }
 
   private onWreckImpact(pt: THREE.Vector3, vel: THREE.Vector3, speed: number, body: WreckBody, surface: string): void {
