@@ -729,6 +729,23 @@ export class FlightPhysics {
     this.events.push({ type: 'crash', reason, breakup, point: (point ?? this.pos).clone() });
   }
 
+  /**
+   * External hit on one part (mid-air collision). Fuselage hits break the aircraft up,
+   * anything else tears that part off and the flight goes on with the damage.
+   */
+  strike(partId: string, at: THREE.Vector3, relSpeed: number, reason: string): void {
+    if (this.crashed) return;
+    const c = this.colliders.find((x) => x.id === partId);
+    if (!c || this.lost.has(c.id)) return;
+    // the blow knocks the aircraft around
+    const k = Math.min(1, relSpeed / 60) * 0.9;
+    this.omega.x += (Math.random() - 0.5) * k;
+    this.omega.y += (Math.random() - 0.5) * k * 0.6;
+    this.omega.z += (Math.random() - 0.5) * k * 1.6;
+    if (c.role === 'core' || c.role === 'body') this.crash(reason, true, at);
+    else this.losePart(c, at, reason);
+  }
+
   private ditch(p: THREE.Vector3, V: number): void {
     this.events.push({ type: 'splash', point: p.clone(), speed: V });
     // a shallow, slow touchdown on water stays in one piece (Hudson: ~67 m/s, ~4 m/s sink)

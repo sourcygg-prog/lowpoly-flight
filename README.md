@@ -9,6 +9,8 @@
 - Schadensmodell: Flugzeuge zerbrechen in einzelne Bauteile (Flügel, Leitwerk, Triebwerke, Rumpfsektionen, Fahrwerk), die als Wrackteile weiterfliegen
 - Crash-Replay ohne HUD mit Zeitlupe beim Aufschlag, überspringbar per SKIP (unten rechts) oder Enter
 - Home-Screen mit Singleplayer und Multiplayer: private Server für bis zu 8 Spieler und eine Freundesliste
+- Kollisionen zwischen Spielern in der Luft, mit teilegenauem Schaden
+- Live-Chat mit den Kanälen GLOBAL und FRIENDS/GROUP, immer sichtbar und minimierbar
 - HUD mit IAS, ALT, VSI, Kursband, künstlichem Horizont und Navigation zum nächsten Flughafen
 - Prozeduraler Sound per Web Audio
 
@@ -101,6 +103,11 @@ Unter **MULTIPLAYER** im Home-Screen:
 - **Privater Server:** CREATE SERVER erzeugt einen 6-stelligen Server-Code. Freunde können direkt über JOIN in der Freundesliste beitreten oder werden mit INVITE eingeladen. Andere brauchen den Code. Der Host wählt den Startort, jeder wählt sein Flugzeug, dann FLY.
 - **Synchronisation:** Die Flugzeuge der anderen werden mit 15 Updates pro Sekunde übertragen und geglättet dargestellt. Abgerissene Teile und Crashes werden übertragen, das Wrack zerfällt bei allen.
 
+- **Kollisionen:** Sie gelten nur, wenn beide Flugzeuge in der Luft sind. Wer rollt, startet oder gelandet ist, fliegt durch andere hindurch, damit sich niemand auf der Piste gegenseitig zerstört.
+  - Jedes Bauteil hat eine Bounding-Box. Getestet wird Box gegen Box (Separating-Axis-Test), mit Unterschritten pro Frame, damit schnelle Begegnungen nicht durchtunneln.
+  - Ein Treffer an Flügel, Leitwerk oder Triebwerk reißt das Teil ab, und man fliegt beschädigt weiter. Ein Rumpftreffer zerlegt das Flugzeug.
+  - Beide Seiten bekommen den Schaden. Wer die Kollision zuerst erkennt, meldet sie dem anderen.
+
 Technik und Grenzen, ehrlich gesagt:
 
 - **Kein eigener Spielserver:** Die Seite läuft auf GitHub Pages, das kann keinen Server betreiben. Der Multiplayer läuft deshalb peer-to-peer über WebRTC ([PeerJS](https://peerjs.com)). Der „private Server“ läuft im Browser des Hosts. Schließt der Host den Tab, ist der Server weg.
@@ -109,6 +116,16 @@ Technik und Grenzen, ehrlich gesagt:
 - **Keine Kollisionen:** Flugzeuge können nicht miteinander kollidieren.
 - **Vertrauen in andere Spieler:** Jeder Browser rechnet seine eigene Physik und meldet seine Position. Eingehende Daten werden geprüft und begrenzt, aber nicht gegen Schummeln abgesichert.
 - **Pause:** Auf einem Server läuft der eigene Flug weiter, während das Menü offen ist.
+
+## Chat
+
+Der Chat sitzt unten links neben dem Schubregler (im Hochformat zwischen Schubregler und Knöpfen). Er ist auf jedem Bildschirm sichtbar. **HIDE** minimiert ihn zu einem Knopf mit Zähler für neue Nachrichten. **T** öffnet ihn und setzt den Cursor ins Eingabefeld, **Enter** sendet, **Esc** verlässt das Feld. Während man tippt, steuert die Tastatur das Flugzeug nicht.
+
+- **GLOBAL:** Ein öffentlicher Kanal für alle Spieler. Er läuft über öffentliche [Nostr](https://nostr.com)-Relays (`relay.damus.io`, `nos.lol`, `relay.primal.net`) als öffentlicher Kanal nach NIP-28.
+  - Jedes Gerät signiert seine Nachrichten mit einem eigenen, zufälligen Schlüssel aus dem `localStorage`. Eingehende Signaturen werden geprüft.
+  - Beim Start erscheinen die letzten 40 Nachrichten.
+  - **Alles im globalen Kanal ist öffentlich und dauerhaft**: Jeder kann es lesen, auch außerhalb des Spiels. Gelöscht werden kann es nicht. Es gibt keine Moderation, nur eine Längenbegrenzung (200 Zeichen) und eine Bremse gegen schnelles Senden.
+- **FRIENDS/GROUP:** Nachrichten gehen peer-to-peer an alle Freunde, die gerade online sind, und an alle Spieler auf dem eigenen Server. `FRD` und `SRV` zeigen, woher eine Nachricht kam. Diese Nachrichten werden nirgends gespeichert. Wer offline ist, verpasst sie.
 
 ## Schadensmodell
 

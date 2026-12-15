@@ -24,6 +24,8 @@ export interface ModelPart {
   collider: PartCollider;
   /** bounding radius around the pivot */
   radius: number;
+  /** axis-aligned bounds in the body frame (collision box) */
+  bounds: THREE.Box3;
   detached: boolean;
   /** representative body colour for fragments */
   color: THREE.Color;
@@ -248,6 +250,7 @@ export class AircraftModel {
         group,
         pivot,
         radius: Math.max(radius, 0.5),
+        bounds: box.clone(),
         detached: false,
         color: colors.get(d.id) ?? new THREE.Color(0x6a6e70),
         collider: {

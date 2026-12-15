@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AircraftModel, PoseSource } from './Aircraft';
+import type { Body } from './Collision';
 import type { AcId, PlayerInfo, RoomEvent } from '../net/Protocol';
 import { el, Txt, toggleClass } from '../ui/dom';
 
@@ -158,6 +159,33 @@ class RemotePlayer implements PoseSource {
     return true;
   }
 
+  /** Present-time pose (latest snapshot extrapolated, no interpolation delay) for collisions. */
+  readonly body: Body = {
+    model: null as unknown as AircraftModel,
+    pos: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+    vel: new THREE.Vector3(),
+    gearDown: false,
+    lost: () => false,
+  };
+
+  nowBody(now: number): Body | null {
+    const n = this.snaps.length;
+    if (!n || !this.model || this.broken || !this.seen) return null;
+    const s = this.snaps[n - 1];
+    if (s.flags & 5) return null; // crashed or on the ground
+    const age = now - this.offset - s.t;
+    if (age > 1.5) return null; // stale: lost contact
+    const ex = Math.min(Math.max(0, age), 0.5);
+    const b = this.body;
+    b.model = this.model;
+    b.pos.copy(s.p).addScaledVector(s.v, ex);
+    b.quat.copy(s.q);
+    b.vel.copy(s.v);
+    b.gearDown = s.gear > 0.5;
+    return b;
+  }
+
   latestFlags(): number {
     return this.snaps.length ? this.snaps[this.snaps.length - 1].flags : 0;
   }
@@ -293,6 +321,21 @@ export class RemotePlayers {
 
   setVisible(v: boolean): void {
     toggleClass(this.labels, 'hidden', !v);
+  }
+
+  /** Airborne remote aircraft at their present position. */
+  collisionBodies(): { id: number; name: string; body: Body }[] {
+    const now = performance.now() / 1000;
+    const out: { id: number; name: string; body: Body }[] = [];
+    for (const p of this.players.values()) {
+      const b = p.nowBody(now);
+      if (b) out.push({ id: p.id, name: p.name, body: b });
+    }
+    return out;
+  }
+
+  name(id: number): string {
+    return this.players.get(id)?.name ?? `#${id}`;
   }
 
   /** Positions for the HUD navigation or debugging. */

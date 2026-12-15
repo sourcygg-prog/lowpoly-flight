@@ -40,6 +40,36 @@ export interface Invite {
 
 export type NetState = 'off' | 'connecting' | 'online' | 'error';
 
+/** A friends/group chat line that arrived over a friend link or the server. */
+export interface ChatIn {
+  id: string;
+  name: string;
+  text: string;
+  via: 'friend' | 'server';
+}
+
+/** Allows at most `max` messages per `windowMs` for each sender. */
+export class RateGate {
+  private readonly seen = new Map<string, number[]>();
+  private readonly max: number;
+  private readonly windowMs: number;
+  constructor(max: number, windowMs: number) {
+    this.max = max;
+    this.windowMs = windowMs;
+  }
+  ok(key: string): boolean {
+    const now = performance.now();
+    const list = (this.seen.get(key) ?? []).filter((t) => now - t < this.windowMs);
+    if (list.length >= this.max) {
+      this.seen.set(key, list);
+      return false;
+    }
+    list.push(now);
+    this.seen.set(key, list);
+    return true;
+  }
+}
+
 const STORE = 'lpf-net-v1';
 const POLL_MS = 15000;
 const OPEN_TIMEOUT = 10000;
@@ -84,6 +114,8 @@ export class Net {
   session: RoomSession | null = null;
   onChange: (() => void) | null = null;
   onInvite: ((inv: Invite) => void) | null = null;
+  onChat: ((m: ChatIn) => void) | null = null;
+  private readonly chatGate = new RateGate(8, 10000);
   peer: Peer | null = null;
   private poll = 0;
   private retry = 0;
@@ -358,6 +390,9 @@ export class Net {
           this.save();
         }
         break;
+      case 'chat':
+        if (f?.state === 'friend' && this.chatGate.ok(`f:${code}`)) this.onChat?.({ id: m.id, name: f.name, text: m.text, via: 'friend' });
+        return;
       case 'invite':
         if (f?.state === 'friend') {
           this.invites = this.invites.filter((i) => i.from !== code);
@@ -377,6 +412,7 @@ export class Net {
     this.name = cleanName(n);
     this.save();
     this.broadcastHello();
+    this.changed();
   }
 
   setPresence(p: Presence, room = ''): void {
@@ -441,6 +477,23 @@ export class Net {
     this.sendTo(l?.conn ?? null, { t: 'invite', room: this.session.code, host: this.name });
   }
 
+  /** Sends a line to all online friends and to the own server; returns its id. */
+  sendGroupChat(text: string): string {
+    const id = randomCode(12);
+    for (const [code, l] of this.live) {
+      if (this.friend(code)?.state === 'friend' && l.online) this.sendTo(l.conn, { t: 'chat', id, text });
+    }
+    this.session?.sendChat(id, text);
+    return id;
+  }
+
+  /** Number of places a group message currently reaches. */
+  groupReach(): { friends: number; server: number } {
+    let friends = 0;
+    for (const [code, l] of this.live) if (l.online && this.friend(code)?.state === 'friend') friends += 1;
+    return { friends, server: this.session ? Math.max(0, this.session.players.length - 1) : 0 };
+  }
+
   dismissInvite(room: string): void {
     this.invites = this.invites.filter((i) => i.room !== room);
     this.changed();
@@ -475,6 +528,9 @@ export class Net {
 
   private attach(s: RoomSession): void {
     this.session = s;
+    s.onChat = (m) => {
+      if (this.chatGate.ok(`s:${s.code}:${m.from}`)) this.onChat?.({ id: m.id, name: m.name, text: m.text, via: 'server' });
+    };
     this.setPresence('server', s.code);
     s.closedHooks.push(() => {
       if (this.session === s) {
@@ -507,6 +563,7 @@ export class RoomSession {
   onEvent: ((id: number, e: RoomEvent) => void) | null = null;
   onRoster: (() => void) | null = null;
   onClosed: ((reason: string) => void) | null = null;
+  onChat: ((m: { id: string; from: number; name: string; text: string }) => void) | null = null;
   readonly closedHooks: (() => void)[] = [];
   private hostPeer: Peer | null = null;
   private members: Member[] = [];
@@ -597,6 +654,8 @@ export class RoomSession {
           if (m.id !== s.me) s.onState?.(m.id, m.d);
         } else if (m.t === 'ev') {
           if (m.id !== s.me) s.onEvent?.(m.id, m.e);
+        } else if (m.t === 'chat') {
+          if (m.from !== s.me) s.onChat?.(m);
         }
       });
       conn.on('close', () => {
@@ -661,6 +720,10 @@ export class RoomSession {
         }
         this.broadcast({ t: 'ev', id: member.id, e: m.e }, member);
         this.onEvent?.(member.id, m.e);
+      } else if (m.t === 'chat') {
+        const out = { t: 'chat', id: m.id, from: member.id, name: member.name, text: m.text } as const;
+        this.broadcast(out, member);
+        this.onChat?.(out);
       }
     });
     conn.on('close', () => {
@@ -711,6 +774,13 @@ export class RoomSession {
     }
     if (this.isHost) this.broadcast({ t: 'ev', id: 0, e });
     else if (this.conn?.open) void this.conn.send({ t: 'ev', id: this.me, e });
+  }
+
+  sendChat(id: string, text: string): void {
+    if (this.closed) return;
+    const m = { t: 'chat', id, from: this.me, name: this.myName, text };
+    if (this.isHost) this.broadcast(m);
+    else if (this.conn?.open) void this.conn.send(m);
   }
 
   setSpawn(spawn: string): void {

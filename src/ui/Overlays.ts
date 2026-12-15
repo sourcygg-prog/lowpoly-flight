@@ -70,6 +70,8 @@ export class StartDialog {
     go.type = 'button';
     onTap(go, onStart);
     const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t.tagName === 'INPUT') return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
         e.preventDefault();
         window.removeEventListener('keydown', key);
@@ -131,6 +133,8 @@ export class ReplayOverlay {
   private onSkip: (() => void) | null = null;
   private readonly onKey = (e: KeyboardEvent) => {
     if (!this.onSkip) return;
+    const t = e.target as HTMLElement | null;
+    if (t && t.tagName === 'INPUT') return;
     if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space' || e.code === 'Escape' || e.code === 'KeyR') {
       e.preventDefault();
       e.stopImmediatePropagation();

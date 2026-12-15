@@ -14,6 +14,10 @@ import { RemotePlayers, SEND_HZ } from './Remote';
 import { Net, type RoomSession } from '../net/Net';
 import { STATE_LEN, type AcId, type RoomEvent } from '../net/Protocol';
 import { HomeScreen, MultiplayerScreen } from '../ui/Home';
+import { ChatPanel, type ChatTab } from '../ui/Chat';
+import { collide, reach, type Body } from './Collision';
+import { cleanText } from '../net/Protocol';
+import type { GlobalChat } from '../net/GlobalChat';
 import { FlightPhysics, FLAP_STOPS, type ControlInput } from './FlightPhysics';
 import { Input, type GameAction } from './Input';
 import { loadSettings, saveSettings, type SettingsData } from './Settings';
@@ -88,6 +92,13 @@ export class Game {
   private readonly pristine = new Map<AircraftId, THREE.Group>();
   private sendAcc = 0;
   private readonly stateBuf: number[] = new Array(STATE_LEN).fill(0);
+  // chat + collisions
+  private chat!: ChatPanel;
+  private globalChat: GlobalChat | null = null;
+  private readonly hitCooldown = new Map<number, number>();
+  private readonly reachOf = new Map<AircraftModel, number>();
+  private rosterNames = new Map<number, string>();
+  private ownBody: Body | null = null;
   private switching = false;
   private readonly controls: ControlInput = { pitch: 0, roll: 0, yaw: 0, throttle: 0, brakes: false };
 
@@ -161,6 +172,9 @@ export class Game {
 
     this.last = performance.now();
     this.renderer.setAnimationLoop((t) => this.frame(t));
+    // chat and friends are online from the start
+    this.ensureNet();
+    void this.startGlobalChat();
   }
 
   // ------------------------------------------------------------------ setup
@@ -202,6 +216,13 @@ export class Game {
       },
       aircraft: (id) => this.chooseAircraft(id),
     });
+    this.chat = new ChatPanel(this.ui);
+    this.chat.onSend = (tab, text) => this.sendChat(tab, text);
+    this.chat.onFocusChange = (f) => {
+      if (f) this.input.clearAxes();
+    };
+    this.chat.setStatus('global', 'CONNECTING ...');
+    this.chat.setStatus('group', 'FRIENDS ONLINE AND YOUR SERVER');
     this.menu = new Menu(this.ui, {
       resume: () => this.closeMenu(),
       reset: () => {
@@ -463,7 +484,10 @@ export class Game {
       return;
     }
 
-    if (!this.paused && !this.switching) p.update(dt, c, this.world);
+    if (!this.paused && !this.switching) {
+      p.update(dt, c, this.world);
+      this.checkCollisions(dt);
+    }
 
     for (const ev of p.events) {
       if (ev.type === 'touchdown') {
@@ -766,11 +790,69 @@ export class Game {
     return [...this.world.airports.map((a): [string, string] => [a.id, a.id]), [AIR_START, 'AIR']];
   }
 
+  private ensureNet(): Net {
+    if (this.net) return this.net;
+    const net = new Net();
+    this.net = net;
+    net.onChange = () => {
+      this.mpScreen?.render();
+      if (this.globalChat) this.globalChat.name = net.name;
+      this.updateGroupStatus();
+    };
+    net.onInvite = (inv) => {
+      if (this.started) this.hud.flash(`${inv.name} INVITES YOU · MENU`, 'info', 6);
+      this.chat.system('group', `${inv.name} INVITES YOU TO SERVER ${inv.room} (MULTIPLAYER MENU)`);
+    };
+    net.onChat = (m) => this.chat.add('group', { id: m.id, name: m.name, text: m.text, via: m.via === 'server' ? 'SRV' : 'FRD' });
+    void net.start();
+    return net;
+  }
+
+  private updateGroupStatus(): void {
+    const net = this.net;
+    if (!net) return;
+    if (net.state !== 'online') {
+      this.chat.setStatus('group', net.state === 'error' ? net.error : 'CONNECTING ...');
+      return;
+    }
+    const r = net.groupReach();
+    this.chat.setStatus('group', `${r.friends} FRIENDS ONLINE · ${this.session ? `${r.server} OTHERS ON ${this.session.code}` : 'NO SERVER'}`);
+  }
+
+  private async startGlobalChat(): Promise<void> {
+    try {
+      const { GlobalChat } = await import('../net/GlobalChat');
+      const g = new GlobalChat();
+      this.globalChat = g;
+      g.name = this.net?.name ?? 'PILOT';
+      g.onMessage = (m, history) => this.chat.add('global', { id: m.id, name: m.name, text: m.text, mine: m.mine, at: m.at }, history);
+      g.onStatus = () => {
+        const err = g.lastError ? ` · ${g.lastError}` : '';
+        this.chat.setStatus('global', `${g.connected}/${g.total} RELAYS · PUBLIC${err}`);
+      };
+      g.onStatus();
+    } catch {
+      this.chat.setStatus('global', 'GLOBAL CHAT UNAVAILABLE');
+    }
+  }
+
+  private sendChat(tab: ChatTab, raw: string): string {
+    const text = cleanText(raw);
+    if (!text) return '';
+    if (tab === 'global') return this.globalChat ? this.globalChat.send(text) : 'GLOBAL CHAT CONNECTING';
+    const net = this.net;
+    if (!net || net.state !== 'online') return 'NOT CONNECTED';
+    const r = net.groupReach();
+    if (r.friends + r.server === 0) return 'NOBODY TO REACH: ADD FRIENDS OR JOIN A SERVER';
+    const id = net.sendGroupChat(text);
+    this.chat.add('group', { id, name: net.name, text, mine: true });
+    return '';
+  }
+
   private openMultiplayer(): void {
     this.home.hide();
-    if (!this.net) {
-      const net = new Net();
-      this.net = net;
+    const net = this.ensureNet();
+    if (!this.mpScreen) {
       this.mpScreen = new MultiplayerScreen(this.ui, net, {
         back: () => {
           this.mpScreen?.hide();
@@ -784,27 +866,38 @@ export class Game {
         spawn: (id) => this.session?.setSpawn(id),
         aircraft: (id) => this.chooseAircraft(id),
       });
-      net.onChange = () => this.mpScreen?.render();
-      net.onInvite = (inv) => {
-        if (this.started) this.hud.flash(`${inv.name} INVITES YOU · MENU`, 'info', 6);
-      };
     }
     this.mpScreen?.setSpawns(this.spawnList());
     this.mpScreen?.setAircraft(this.settings.aircraft);
     if (this.mpScreen) this.mpScreen.flying = this.started;
     this.mpScreen?.show();
-    void this.net.start();
+    void net.start();
   }
 
   private wireSession(s: RoomSession): void {
     s.onState = (id, d) => this.remote.state(id, d);
-    s.onEvent = (id, e: RoomEvent) => this.remote.event(id, e);
+    s.onEvent = (id, e: RoomEvent) => {
+      if (e.k === 'hit') {
+        if (e.target === s.me) this.onHitBy(id, e.part, e.speed);
+        return;
+      }
+      this.remote.event(id, e);
+    };
+    this.rosterNames = new Map(s.players.map((p) => [p.id, p.name]));
+    this.chat.system('group', `${s.isHost ? 'SERVER CREATED' : 'JOINED SERVER'} ${s.code}`);
     s.onRoster = () => {
       this.remote.sync(s.players, s.me);
+      const now = new Map(s.players.map((p) => [p.id, p.name]));
+      for (const [id, n] of now) if (!this.rosterNames.has(id)) this.chat.system('group', `${n} JOINED THE SERVER`);
+      for (const [id, n] of this.rosterNames) if (!now.has(id)) this.chat.system('group', `${n} LEFT THE SERVER`);
+      this.rosterNames = now;
       this.mpScreen?.render();
+      this.updateGroupStatus();
     };
     s.onClosed = (reason) => {
       this.remote.clear();
+      this.chat.system('group', reason || `LEFT SERVER ${s.code}`);
+      window.setTimeout(() => this.updateGroupStatus(), 0);
       if (reason) {
         if (this.started) this.hud.flash(reason, 'warn', 6);
         this.mpScreen?.setServerMessage(reason);
@@ -870,6 +963,70 @@ export class Game {
     this.mpScreen?.render();
   }
 
+  // ------------------------------------------------------------------ mid-air collisions
+  private reachFor(m: AircraftModel): number {
+    let r = this.reachOf.get(m);
+    if (r === undefined) {
+      r = reach(m);
+      this.reachOf.set(m, r);
+    }
+    return r;
+  }
+
+  /** Own aircraft against every airborne remote aircraft; only while flying, never while rolling. */
+  private checkCollisions(dt: number): void {
+    const s = this.session;
+    const p = this.physics;
+    if (!s || !this.started || p.crashed || p.onGround || p.agl < 1) return;
+    const remotes = this.remote.collisionBodies();
+    if (!remotes.length) return;
+    const own = this.ownBody ?? (this.ownBody = {
+      model: this.model, pos: p.pos, quat: p.quat, vel: p.vel, gearDown: true, lost: () => false,
+    });
+    own.model = this.model;
+    own.quat = p.quat;
+    own.vel = p.vel;
+    own.gearDown = p.gearPos > 0.5;
+    own.lost = (id) => p.lost.has(id);
+    const now = performance.now();
+    const rOwn = this.reachFor(this.model);
+    for (const r of remotes) {
+      if ((this.hitCooldown.get(r.id) ?? 0) > now) continue;
+      const rOther = this.reachFor(r.body.model);
+      if (p.pos.distanceTo(r.body.pos) > rOwn + rOther + 400 * dt) continue;
+      // sweep the relative motion of this frame so fast closures cannot tunnel through
+      _w.subVectors(p.vel, r.body.vel);
+      const steps = Math.min(16, Math.max(1, Math.ceil((_w.length() * dt) / 1.2)));
+      let hit = null;
+      for (let k = 1; k <= steps && !hit; k += 1) {
+        own.pos = _v.copy(p.pos).addScaledVector(_w, -dt * (1 - k / steps));
+        hit = collide(own, r.body, rOwn, rOther);
+      }
+      own.pos = p.pos;
+      if (!hit || hit.relSpeed < 2) continue;
+      this.hitCooldown.set(r.id, now + 1500);
+      s.sendEvent({ k: 'hit', target: r.id, part: hit.theirs.def.id, speed: hit.relSpeed });
+      this.hud.flash(`MID-AIR COLLISION · ${r.name}`, 'warn', 5);
+      this.fx.sparkBurst(hit.point, p.vel, 40, 18);
+      p.strike(hit.mine.def.id, hit.point, hit.relSpeed, 'MID-AIR COLLISION');
+      break;
+    }
+  }
+
+  /** Another player's client saw its aircraft hit ours. */
+  private onHitBy(id: number, part: string, speed: number): void {
+    const p = this.physics;
+    if (!this.started || p.crashed || p.onGround) return;
+    const now = performance.now();
+    if ((this.hitCooldown.get(id) ?? 0) > now) return; // we already registered this one ourselves
+    this.hitCooldown.set(id, now + 1500);
+    const mp = this.model.part(part);
+    const at = mp ? mp.pivot.clone().applyQuaternion(p.quat).add(p.pos) : p.pos.clone();
+    this.hud.flash(`MID-AIR COLLISION · ${this.remote.name(id)}`, 'warn', 5);
+    this.fx.sparkBurst(at, p.vel, 40, 18);
+    p.strike(part, at, speed, 'MID-AIR COLLISION');
+  }
+
   /** Sends the own state to the server at a fixed rate. */
   private netFrame(dt: number): void {
     const s = this.session;
@@ -887,7 +1044,7 @@ export class Game {
     d[8] = r2(p.vel.x); d[9] = r2(p.vel.y); d[10] = r2(p.vel.z);
     d[11] = r2(p.gearCollapsed ? 0 : p.gearPos); d[12] = r2(p.flapsDeg); d[13] = r2(p.abLevel); d[14] = r2(p.spool);
     d[15] = r2(p.deflection.pitch); d[16] = r2(p.deflection.roll); d[17] = r2(p.deflection.yaw);
-    d[18] = (p.crashed ? 1 : 0) | (p.breakup ? 2 : 0);
+    d[18] = (p.crashed ? 1 : 0) | (p.breakup ? 2 : 0) | (p.onGround ? 4 : 0);
     s.sendState(d);
   }
 

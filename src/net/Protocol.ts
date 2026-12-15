@@ -4,7 +4,7 @@
  * alphabet and length, numbers must be finite and are clamped.
  */
 
-export const PROTO = 1;
+export const PROTO = 2;
 export const MAX_PLAYERS = 8;
 export type AcId = 'f15e' | 'b747';
 const AC: readonly string[] = ['f15e', 'b747'];
@@ -38,6 +38,17 @@ export function parseRoomCode(s: string): string | null {
   return c.length === 6 && [...c].every((ch) => CODE_ALPHA.includes(ch)) ? c : null;
 }
 
+/** Chat text: printable, single line, at most 200 characters. */
+export function cleanText(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+export function msgId(v: unknown): string {
+  return typeof v === 'string' && /^[A-Za-z0-9]{8,24}$/.test(v) ? v : '';
+}
+
 export function cleanName(v: unknown): string {
   if (typeof v !== 'string') return 'PILOT';
   const s = v.toUpperCase().replace(/[^A-Z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
@@ -69,7 +80,8 @@ export type SocialMsg =
   | { t: 'freq'; name: string }
   | { t: 'facc'; name: string }
   | { t: 'fdec' }
-  | { t: 'invite'; room: string; host: string };
+  | { t: 'invite'; room: string; host: string }
+  | { t: 'chat'; id: string; text: string };
 
 export function readSocial(m: unknown): SocialMsg | null {
   if (!m || typeof m !== 'object') return null;
@@ -89,6 +101,11 @@ export function readSocial(m: unknown): SocialMsg | null {
       const room = parseRoomCode(str(o.room, 12));
       return room ? { t: 'invite', room, host: cleanName(o.host) } : null;
     }
+    case 'chat': {
+      const id = msgId(o.id);
+      const text = cleanText(o.text);
+      return id && text ? { t: 'chat', id, text } : null;
+    }
     default:
       return null;
   }
@@ -107,7 +124,9 @@ export type RoomEvent =
   | { k: 'part'; part: string; vel: [number, number, number] }
   | { k: 'crash'; breakup: boolean; vel: [number, number, number]; omega: [number, number, number]; point: [number, number, number]; reason: string }
   | { k: 'reset' }
-  | { k: 'ac'; ac: AcId };
+  | { k: 'ac'; ac: AcId }
+  /** mid-air collision: `target` lost (or broke at) `part` */
+  | { k: 'hit'; target: number; part: string; speed: number };
 
 export type RoomMsg =
   | { t: 'join'; v: number; name: string; ac: AcId; code: string }
@@ -115,13 +134,15 @@ export type RoomMsg =
   | { t: 'deny'; reason: string }
   | { t: 'roster'; players: PlayerInfo[]; spawn: string }
   | { t: 's'; id: number; d: number[] }
-  | { t: 'ev'; id: number; e: RoomEvent };
+  | { t: 'ev'; id: number; e: RoomEvent }
+  | { t: 'chat'; id: string; from: number; name: string; text: string };
 
-/** State vector: t, pos xyz, quat xyzw, vel xyz, gear, flaps, ab, spool, pitch, roll, yaw, flags */
+/** State vector: t, pos xyz, quat xyzw, vel xyz, gear, flaps, ab, spool, pitch, roll, yaw,
+ * flags (1 crashed, 2 broke apart, 4 on the ground) */
 export const STATE_LEN = 19;
 const STATE_LIM: [number, number][] = [
   [0, 1e9], [-2e5, 2e5], [-1e3, 3e4], [-2e5, 2e5], [-1, 1], [-1, 1], [-1, 1], [-1, 1],
-  [-1500, 1500], [-1500, 1500], [-1500, 1500], [0, 1], [0, 45], [0, 1], [0, 1.2], [-1, 1], [-1, 1], [-1, 1], [0, 7],
+  [-1500, 1500], [-1500, 1500], [-1500, 1500], [0, 1], [0, 45], [0, 1], [0, 1.2], [-1, 1], [-1, 1], [-1, 1], [0, 15],
 ];
 
 function readPlayers(v: unknown): PlayerInfo[] {
@@ -154,6 +175,10 @@ export function readEvent(v: unknown): RoomEvent | null {
       return { k: 'reset' };
     case 'ac':
       return { k: 'ac', ac: ac(o.ac) };
+    case 'hit': {
+      const part = str(o.part, 24);
+      return /^[a-z0-9_]+$/.test(part) ? { k: 'hit', target: Math.round(num(o.target, 0, 255)), part, speed: num(o.speed, 0, 3000) } : null;
+    }
     default:
       return null;
   }
@@ -179,6 +204,11 @@ export function readRoom(m: unknown): RoomMsg | null {
     case 'ev': {
       const e = readEvent(o.e);
       return e ? { t: 'ev', id: Math.round(num(o.id, 0, 255)), e } : null;
+    }
+    case 'chat': {
+      const id = msgId(o.id);
+      const text = cleanText(o.text);
+      return id && text ? { t: 'chat', id, from: Math.round(num(o.from, 0, 255)), name: cleanName(o.name), text } : null;
     }
     default:
       return null;
