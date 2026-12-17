@@ -1689,9 +1689,7 @@ body {
   display: flex;
 }
 .hud.lay-compact .cell.c-full,
-.hud.lay-compact .tape,
-.hud.lay-compact .hud-vsi,
-.hud.lay-compact .hud-gs,
+.hud.lay-compact .cell.c-tape,
 .hud.lay-compact .hud-attitude,
 .hud.lay-compact .hud-heading,
 .hud.lay-compact .hud-nav {
@@ -1722,10 +1720,14 @@ body {
 
 /* touch buttons only on touch screens */
 @media (hover: hover) and (pointer: fine) {
-  .tc-buttons,
-  .tc-throttle {
+  .tc-buttons {
     display: none !important;
   }
+}
+/* in the cockpit the levers are in the 3D panel */
+body.in-cockpit .tc-throttle,
+body.in-cockpit .tc-buttons {
+  display: none !important;
 }
 
 .cockpit-tip {

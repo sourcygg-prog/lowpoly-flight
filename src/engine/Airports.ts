@@ -160,6 +160,7 @@ export class Airports {
     this.root.add(this.routeLine);
 
     const all = world.airports;
+    for (const ap of all) this.extendRunway(ap, world, city);
     for (const ap of all) this.build(ap, all, world, city);
     world.extraObstacle = (x, z, y) => this.top(x, z, y);
     world.extraObstacleNear = (x, z) => this.topNear(x, z);
@@ -172,7 +173,7 @@ export class Airports {
     const fz = -Math.cos(h);
     const rx = Math.cos(h);
     const rz = Math.sin(h);
-    const [cx, , cz] = ap.runways[0]?.center ?? ap.position;
+    const [cx, , cz] = ap.position;
     let side = 1;
     const others = ap.runways.slice(1);
     if (others.length) {
@@ -313,6 +314,62 @@ export class Airports {
     this.windsock(g, P(-len / 2 + 300, ap.runways[0].width / 2 + 60));
   }
 
+  /**
+   * Short runways are lengthened to 3 km so a heavy 747 can get airborne: the extension goes
+   * on the end with flatter, drier ground, and the airport's main runway data (centre and
+   * length) is moved onto the long runway, so spawns, taxi routes and holding points follow.
+   */
+  private extendRunway(ap: Airport, world: World, city: City): void {
+    const NEED = 3000;
+    const r0 = ap.runways[0];
+    if (!r0 || ap.runwayLength >= NEED - 1) return;
+    const ext = NEED - ap.runwayLength;
+    const h = ap.headingDeg * DEG;
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    const [cx, , cz] = r0.center;
+    const sample: { height: number; surface: 'runway' | 'ground' | 'water' } = { height: 0, surface: 'ground' };
+    const score = (dir: number) => {
+      let lo = Infinity;
+      let hi = -Infinity;
+      let wet = 0;
+      for (let u = ap.runwayLength / 2; u <= ap.runwayLength / 2 + ext; u += 50) {
+        const x = cx + fx * u * dir;
+        const z = cz + fz * u * dir;
+        world.ground(x, z, sample);
+        lo = Math.min(lo, sample.height);
+        hi = Math.max(hi, sample.height);
+        if (sample.surface === 'water') wet += 1;
+      }
+      return hi - lo + wet * 100;
+    };
+    const dir = score(1) <= score(-1) ? 1 : -1;
+    const mid = ap.runwayLength / 2 + ext / 2;
+    const ecx = cx + fx * mid * dir;
+    const ecz = cz + fz * mid * dir;
+    const F: Frame = { cx: ecx, cz: ecz, fx, fz, rx: -fz, rz: fx };
+    const g = new THREE.Group();
+    g.name = `${ap.id}-extension`;
+    this.root.add(g);
+    const w = r0.width;
+    this.strip(g, world, new THREE.Vector3(ecx, 0, ecz), F, ext + 4, w, 'asphalt');
+    // centre line dashes and edge lines
+    for (let u = -ext / 2 + 15; u < ext / 2 - 15; u += 60) this.strip(g, null, new THREE.Vector3(ecx + fx * u, 0, ecz + fz * u), F, 30, 0.9, 'white', 'mark');
+    for (const sgn of [-1, 1]) this.strip(g, null, new THREE.Vector3(ecx - fz * sgn * (w / 2 - 1.5), 0, ecz + fx * sgn * (w / 2 - 1.5)), F, ext, 0.9, 'white', 'mark');
+    // nothing may stand on the new runway
+    city.exclude((x, z) => {
+      const dx = x - ecx;
+      const dz = z - ecz;
+      return Math.abs(dx * fx + dz * fz) < ext / 2 + 150 && Math.abs(dx * -fz + dz * fx) < w / 2 + 60;
+    });
+    // the airport now has a 3 km main runway
+    const nc = (ap.runwayLength / 2 - (ap.runwayLength + ext) / 2) * -dir;
+    ap.position = [cx + fx * nc, ap.position[1], cz + fz * nc];
+    ap.runwayLength = NEED;
+    r0.length = NEED;
+    r0.center = [ap.position[0], r0.center[1], ap.position[2]];
+  }
+
   // ------------------------------------------------------------------ geometry helpers
   /** Ground strip draped on the terrain, centred on c, `along` x `across` metres. */
   private strip(g: THREE.Object3D, world: World | null, c: THREE.Vector3, F: Frame, along: number, across: number, mat: string, kind: 'pave' | 'mark' = 'pave'): void {
@@ -421,18 +478,23 @@ export class Airports {
   private hangar(g: THREE.Object3D, c: THREE.Vector3, F: Frame, w: number, d: number, h: number): void {
     this.boxAt(g, c, F, w, d, h * 0.7, 'hangar', 'hangar');
     const y = this.groundMin(c, F, w, d);
-    // half cylinder (+z half) with its axis along y, laid down along the hangar's long side
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(d / 2, d / 2, w, 20, 1, true, -Math.PI / 2, Math.PI), this.mats.hangarRoof);
-    roof.material = this.mats.hangarRoof;
-    (this.mats.hangarRoof as THREE.MeshLambertMaterial).side = THREE.DoubleSide;
-    roof.scale.set(1, 1, (h * 0.6) / (d / 2));
-    roof.rotation.x = -Math.PI / 2;
-    const holder = new THREE.Group();
-    holder.add(roof);
-    holder.position.set(c.x, y + h * 0.7, c.z);
-    holder.rotation.y = Math.atan2(F.fx, F.fz);
+    // arched roof: a half-ellipse profile across the hangar, extruded along its length
+    const prof = new THREE.Shape();
+    const rx = d / 2;
+    const ry = h * 0.6;
+    prof.moveTo(-rx, 0);
+    for (let k = 1; k <= 16; k += 1) {
+      const a = Math.PI - (k / 16) * Math.PI;
+      prof.lineTo(Math.cos(a) * rx, Math.sin(a) * ry);
+    }
+    prof.lineTo(-rx, 0);
+    const geo = new THREE.ExtrudeGeometry(prof, { depth: w, bevelEnabled: false, steps: 1 });
+    geo.translate(0, 0, -w / 2);
+    const roof = new THREE.Mesh(geo, this.mats.hangarRoof);
+    roof.position.set(c.x, y + h * 0.7, c.z);
+    roof.rotation.y = Math.atan2(F.fx, F.fz);
     roof.castShadow = true;
-    g.add(holder);
+    g.add(roof);
     this.solids[this.solids.length - 1].top += h * 0.6;
   }
 

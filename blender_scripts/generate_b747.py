@@ -232,7 +232,9 @@ def build():
             nrm = Vector((1.0, 0, (x - x2) / 0.05)).normalized()
             p = Vector((x, y, z)) + nrm * off
             pts.append(Vector((p.x * side, p.y, p.z)))
-        if side < 0:
+        # corners run clockwise seen from outside on the right side: flip there (the mirror
+        # already flips the left side)
+        if side > 0:
             pts.reverse()
         deco.poly(pts, mat)
 

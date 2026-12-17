@@ -142,9 +142,9 @@ export class Hud {
       this.t[key] = new Txt(el('span', 'num', c, '--'));
       this.cells[key] = c;
     };
-    cell('spd', 'SPD', 'c-compact');
-    cell('altc', 'ALT', 'c-compact');
-    cell('vs', 'V/S', 'c-compact');
+    cell('spd', 'SPD', 'c-compact c-tape');
+    cell('altc', 'ALT', 'c-compact c-tape');
+    cell('vs', 'V/S', 'c-compact c-tape');
     cell('hdgc', 'HDG', 'c-compact');
     cell('thr', 'THR');
     cell('ab', 'AB');

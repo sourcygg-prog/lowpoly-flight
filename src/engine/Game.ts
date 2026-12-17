@@ -359,7 +359,7 @@ export class Game {
         this.models.set(id, model);
         // airliners: sit in the captain's (left) seat, so the centre post is not in the way
         if (cfg.kind !== 'fighter' && Math.abs(model.cockpitEye.x) < 0.2) model.cockpitEye.x = -0.5;
-        const cp = new Cockpit(cfg.kind, model.cockpitEye);
+        const cp = new Cockpit(cfg.kind, model.cockpitEye, this.envMap);
         model.root.add(cp.root);
         this.cockpits.set(id, cp);
         this.recorders.set(id, new ReplayRecorder(model));
@@ -725,6 +725,7 @@ export class Game {
       const cp = this.cockpits.get(cfg.id);
       const inCockpit = this.rig.mode === 'cockpit' && !this.wreckFocus && !p.crashed;
       this.hud.setLayout(inCockpit ? (cfg.kind === 'fighter' ? 'hud' : 'cockpit') : this.hudFull ? 'full' : 'compact');
+      document.body.classList.toggle('in-cockpit', inCockpit);
       cp?.update(dt, {
         ias: hs.ias, alt: hs.alt, vsi: hs.vsi, hdg: hs.hdg, pitch: hs.pitch, roll: hs.roll,
         throttle: input.throttle, spool: p.spool, flaps: p.flapsDeg, flapsTarget: FLAP_STOPS[p.flapsIndex],
