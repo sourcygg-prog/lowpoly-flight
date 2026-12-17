@@ -1,6 +1,7 @@
 import { AIRCRAFT, type AircraftId } from '../engine/AircraftConfig';
 import type { Net } from '../net/Net';
 import { formatFriendCode, type AcId } from '../net/Protocol';
+import { Account, type OnlineUser } from '../net/Account';
 import { el, isolate, onTap, toggleClass } from './dom';
 
 function button(parent: HTMLElement, cls: string, text: string, fn: () => void): HTMLButtonElement {
@@ -21,6 +22,35 @@ function input(parent: HTMLElement, placeholder: string, max: number): HTMLInput
   // keep taps on the field from reaching the canvas, but let the browser focus it
   for (const t of ['pointerdown', 'pointerup', 'pointermove'] as const) i.addEventListener(t, (e) => e.stopPropagation());
   return i;
+}
+
+const STATUS: Record<string, string> = {
+  menu: 'IN THE MENU',
+  flying: 'FLYING',
+  career: 'ON A JOB',
+  server: 'ON A SERVER',
+};
+
+/** List of everybody on the website right now. */
+function renderOnline(box: HTMLElement, list: OnlineUser[], me: string, join?: (room: string) => void): void {
+  box.replaceChildren();
+  const head = el('div', 'label online-h', box);
+  el('span', 'dot', head);
+  el('span', '', head, `${list.length} ONLINE NOW`);
+  if (!list.length) el('div', 'label mp-empty', box, 'CONNECTING ...');
+  for (const u of list) {
+    const r = el('div', `online-row${u.pubkey === me ? ' me' : ''}`, box);
+    el('span', 'av', r, u.name[0] ?? '?');
+    const t = el('span', 'who', r);
+    el('span', 'nm', t, u.name + (u.pubkey === me ? '  (YOU)' : ''));
+    el('span', 'st', t, STATUS[u.status] ?? u.status.toUpperCase());
+    if (u.dev) el('span', 'tag on', r, 'DEV');
+    if (join && u.status === 'server' && u.room && u.pubkey !== me) {
+      const b = el('button', 'btn small primary', r, 'JOIN');
+      b.type = 'button';
+      onTap(b, () => join(u.room));
+    }
+  }
 }
 
 async function copy(text: string, btn: HTMLButtonElement): Promise<void> {
@@ -48,6 +78,7 @@ export class HomeScreen {
   readonly root: HTMLElement;
   private readonly seg: HTMLElement;
   private readonly credit: HTMLElement;
+  private readonly online: HTMLElement;
   private readonly h: HomeHandlers;
   private readonly onKey = (e: KeyboardEvent) => {
     if (this.root.classList.contains('hidden')) return;
@@ -70,7 +101,15 @@ export class HomeScreen {
     const dlg = el('div', 'dialog home-dlg', this.root);
     const head = el('header', '', dlg);
     el('span', 'title', head, 'LOW-POLY FLIGHT');
-    el('span', 'label', head, 'GELSENKIRCHEN · RUHR');
+    const who = el('span', 'acct', head);
+    const acc = Account.restore();
+    el('span', 'label', who, acc ? `${acc.name}${acc.dev ? ' · DEVELOPER · SAVED ONLINE' : ' · GUEST'}` : '');
+    const out = el('button', 'btn small', who, 'SIGN OUT');
+    out.type = 'button';
+    onTap(out, () => {
+      Account.forget();
+      location.reload();
+    });
     const body = el('div', 'body', dlg);
 
     const modes = el('div', 'home-cards', body);
@@ -87,12 +126,17 @@ export class HomeScreen {
     const sec = el('div', 'section', body);
     el('div', 'label', sec, 'AIRCRAFT FOR FREE FLIGHT');
     this.seg = el('div', 'seg', sec);
+    this.online = el('div', 'online-box', body);
     this.credit = el('p', 'credit', body, '');
 
     const foot = el('footer', '', dlg);
     el('span', 'label', foot, 'IPAD: KEYBOARD + TOUCH');
     button(foot, 'small', 'SETTINGS', () => h.settings());
     window.addEventListener('keydown', this.onKey);
+  }
+
+  setOnline(list: OnlineUser[], me: string): void {
+    renderOnline(this.online, list, me);
   }
 
   show(aircraft: AircraftId, credit: string): void {
@@ -145,6 +189,7 @@ export class MultiplayerScreen {
   private readonly addMsg: HTMLElement;
   private readonly joinIn: HTMLInputElement;
   private readonly flyBtn: HTMLButtonElement;
+  private readonly onlineBox: HTMLElement;
   private serverMsg = '';
   private busy = false;
   private spawns: [string, string][] = [];
@@ -177,6 +222,9 @@ export class MultiplayerScreen {
 
     this.invites = el('div', 'section', body);
 
+    // everybody on the website right now
+    this.onlineBox = el('div', 'section online-box', body);
+
     // private server
     const srv = el('div', 'section', body);
     el('div', 'label', srv, 'PRIVATE SERVER');
@@ -208,6 +256,10 @@ export class MultiplayerScreen {
     const foot = el('footer', '', dlg);
     button(foot, 'small', 'BACK', () => h.back());
     this.flyBtn = button(foot, 'small primary', 'FLY', () => h.fly());
+  }
+
+  setOnline(list: OnlineUser[], me: string): void {
+    renderOnline(this.onlineBox, list, me, (room) => this.h.join(room));
   }
 
   setSpawns(list: [string, string][]): void {

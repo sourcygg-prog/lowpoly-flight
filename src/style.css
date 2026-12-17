@@ -1745,3 +1745,176 @@ body.in-cockpit .tc-buttons {
   white-space: nowrap;
   transform: translate(14px, 14px);
 }
+
+/* ------------------------------------------------------------------ sign in */
+.scrim.login {
+  background: radial-gradient(1200px 600px at 30% 20%, rgba(31, 111, 139, 0.55), rgba(8, 12, 18, 0.92)), #0b1016;
+  z-index: 50;
+}
+.login-card {
+  width: min(560px, 100%);
+  padding: 28px;
+  border-radius: 14px;
+  background: rgba(14, 20, 28, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.login-brand .logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  background: linear-gradient(135deg, #4fd1ff, #1f6f8b);
+  color: #06131c;
+}
+.login-brand .name {
+  font: 800 20px/1 var(--sans);
+  letter-spacing: 0.1em;
+}
+.login-brand .sub {
+  font: 600 11px/1.6 var(--sans);
+  letter-spacing: 0.12em;
+  color: var(--label);
+}
+.login-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.login-h {
+  font: 700 13px/1 var(--sans);
+  letter-spacing: 0.14em;
+  color: #cfe9f5;
+}
+.login-p {
+  margin: 0;
+  font: 400 13px/1.5 var(--sans);
+  color: rgba(232, 236, 239, 0.8);
+}
+.login-devs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.login-dev {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 8px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+.login-dev:hover {
+  transform: translateY(-2px);
+  border-color: #4fd1ff;
+  background: rgba(79, 209, 255, 0.08);
+}
+.login-dev .av,
+.online-row .av {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 800 18px/1 var(--sans);
+  background: linear-gradient(135deg, #2b6f8f, #173546);
+  color: #dff6ff;
+}
+.login-dev .nm {
+  font: 800 14px/1 var(--sans);
+  letter-spacing: 0.12em;
+}
+.login-dev .tag {
+  font: 700 9px/1 var(--sans);
+  letter-spacing: 0.14em;
+  color: #4fd1ff;
+}
+.login-or {
+  font: 600 10px/1 var(--sans);
+  letter-spacing: 0.16em;
+  color: var(--label);
+  text-align: center;
+}
+.login-row {
+  display: flex;
+  gap: 8px;
+}
+.login-row .field.pin {
+  letter-spacing: 0.5em;
+  font-size: 18px;
+}
+.login-msg {
+  font: 500 12px/1.4 var(--sans);
+  color: var(--label);
+  min-height: 16px;
+}
+.dialog header .acct {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.online-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.online-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.online-h .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+}
+.online-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.online-row.me {
+  background: rgba(79, 209, 255, 0.08);
+}
+.online-row .av {
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+}
+.online-row .who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+.online-row .nm {
+  font: 700 13px/1 var(--sans);
+}
+.online-row .st {
+  font: 600 10px/1 var(--sans);
+  letter-spacing: 0.08em;
+  color: var(--label);
+}

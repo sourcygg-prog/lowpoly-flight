@@ -10,6 +10,7 @@ import { SATELLITE_PRESETS, SatelliteLayer } from './Satellite';
 import { TREE_QUALITY, Trees } from './Trees';
 import { Cockpit, type CockpitAction } from './Cockpit';
 import { Airports } from './Airports';
+import type { Account } from '../net/Account';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
 import { Wreckage, type WreckBody } from './Wreckage';
@@ -126,9 +127,13 @@ export class Game {
   private switching = false;
   private readonly controls: ControlInput = { pitch: 0, roll: 0, yaw: 0, throttle: 0, brakes: false };
 
-  constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
+  private readonly account: Account;
+  private statusT = 0;
+
+  constructor(canvas: HTMLCanvasElement, ui: HTMLElement, account: Account) {
     this.canvas = canvas;
     this.ui = ui;
+    this.account = account;
     this.settings = loadSettings();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -190,6 +195,18 @@ export class Game {
     this.input.attach();
     this.input.onAction((a) => this.onAction(a));
     this.input.onFirstGesture = () => this.audio.unlock();
+    // who is online, and the saved game of developer accounts
+    this.account.onOnline = () => {
+      const list = this.account.list();
+      this.home.setOnline(list, this.account.pubkey);
+      this.mpScreen?.setOnline(list, this.account.pubkey);
+    };
+    this.account.startPresence();
+    this.account.onOnline();
+    window.setInterval(() => this.account.save(), 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.account.save(true);
+    });
     this.attachCockpitPointer();
     this.rig.attach(this.canvas);
     this.rig.onGesture = () => this.audio.unlock();
@@ -719,6 +736,12 @@ export class Game {
     this.world.city.update(cam.position.x, cam.position.z);
     this.remote.update(dt, cam, this.canvas.clientWidth, this.canvas.clientHeight);
 
+    this.statusT -= dt;
+    if (this.statusT <= 0) {
+      this.statusT = 2;
+      const s = this.session;
+      this.account.setStatus(s ? 'server' : this.mission ? 'career' : this.started ? 'flying' : 'menu', s ? s.code : '');
+    }
     if (this.started) {
       const hs = this.hudState();
       this.hud.update(hs, dt);
@@ -1133,6 +1156,7 @@ export class Game {
   private ensureNet(): Net {
     if (this.net) return this.net;
     const net = new Net();
+    net.setName(this.account.name);
     this.net = net;
     net.onChange = () => {
       this.mpScreen?.render();
@@ -1164,7 +1188,7 @@ export class Game {
       const { GlobalChat } = await import('../net/GlobalChat');
       const g = new GlobalChat();
       this.globalChat = g;
-      g.name = this.net?.name ?? 'PILOT';
+      g.name = this.account.name;
       g.onMessage = (m, history) => this.chat.add('global', { id: m.id, name: m.name, text: m.text, mine: m.mine, at: m.at }, history);
       g.onStatus = () => {
         const err = g.lastError ? ` · ${g.lastError}` : '';
