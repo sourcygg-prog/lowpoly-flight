@@ -99,20 +99,23 @@ def build():
     deco = C.MeshBuilder()  # thin decals (windows, cheat line), explicit winding
 
     # ================================================================ fuselage
-    n = 28
+    # main deck: a near-circular tube (6.5 m wide); upper deck: a narrower hump on top of
+    # the front 45 %, which is what makes a 747 look like a 747
+    n = 36
     R = 3.25
-    spec = [  # y, zc, hw, ht, hb
-        (32.60, -0.70, 0.95, 0.95, 0.85),
-        (31.40, -0.45, 1.85, 1.95, 1.75),
-        (29.60, -0.20, 2.65, 2.95, 2.55),
-        (27.40, -0.05, 3.10, 3.90, 3.00),
-        (24.60, 0.00, R, 4.70, 3.20),
-        (12.00, 0.00, R, 4.75, R),
-        (7.00, 0.00, R, 4.45, R),
-        (4.00, 0.00, R, 3.85, R),
-        (1.50, 0.00, R, 3.35, R),
-        (-1.00, 0.00, R, R, R),
-        (-12.0, 0.00, R, R, R),
+    spec = [  # y, zc, hw, ht, hb  (main tube only)
+        (32.70, -0.75, 0.80, 0.80, 0.75),
+        (31.80, -0.55, 1.55, 1.55, 1.45),
+        (30.60, -0.35, 2.25, 2.20, 2.15),
+        (29.00, -0.15, 2.80, 2.75, 2.75),
+        (27.00, -0.05, 3.15, 3.10, 3.15),
+        (24.60, 0.00, R, R, 3.35),
+        (16.00, 0.00, R, R, 3.40),
+        (8.00, 0.00, R, R, 3.40),
+        (4.00, 0.00, R, R, 3.40),
+        (1.50, 0.00, R, R, 3.40),
+        (-1.00, 0.00, R, R, 3.40),
+        (-12.0, 0.00, R, R, 3.35),
         (-20.0, 0.00, R, R, R),
         (-24.5, 0.25, 3.15, 3.05, 2.95),
         (-29.0, 0.90, 2.60, 2.40, 1.90),
@@ -120,7 +123,80 @@ def build():
         (-36.2, 2.05, 0.85, 0.75, 0.45),
         (-37.6, 2.20, 0.35, 0.30, 0.25),
     ]
-    rings = [C.ring(y, zc, hw, ht, hb, n) for (y, zc, hw, ht, hb) in spec]
+    # upper deck crown height and half width along the fuselage (747-300 stretched deck)
+    HUMP = [  # y, crown z, half width
+        (32.40, -0.05, 0.40),
+        (32.00, 0.90, 0.90),
+        (31.30, 2.10, 1.45),
+        (30.30, 3.30, 1.90),
+        (29.00, 4.30, 2.20),
+        (27.60, 4.95, 2.32),
+        (26.00, 5.25, 2.36),
+        (24.00, 5.35, 2.36),
+        (8.00, 5.35, 2.36),
+        (5.00, 5.20, 2.30),
+        (3.00, 4.80, 2.15),
+        (1.40, 4.20, 1.95),
+        (0.00, 3.65, 1.65),
+        (-1.20, 3.25, 1.20),
+    ]
+
+    def interp(table, y, col):
+        if y >= table[0][0]:
+            return table[0][col] if y <= table[0][0] + 0.01 else None
+        for a, b in zip(table, table[1:]):
+            if b[0] <= y <= a[0]:
+                f = (a[0] - y) / (a[0] - b[0])
+                return a[col] + (b[col] - a[col]) * f
+        return None
+
+    def hump_at(y):
+        crown = interp(HUMP, y, 1)
+        if crown is None:
+            return None
+        return crown, interp(HUMP, y, 2)
+
+    def main_at(y):
+        for a, b in zip(spec, spec[1:]):
+            if b[0] <= y <= a[0]:
+                f = (a[0] - y) / (a[0] - b[0])
+                return tuple(a[k] + (b[k] - a[k]) * f for k in range(1, 5))
+        return spec[-1][1:]
+
+    def top_z(y, x):
+        """Height of the upper fuselage surface at (x, y), main tube and hump combined."""
+        zc, hw, ht, _hb = main_at(y)
+        z = zc + ht * math.sqrt(max(0.0, 1 - (x / hw) ** 2)) if abs(x) < hw else zc
+        h = hump_at(y)
+        if h:
+            crown, wu = h
+            zcu = zc + ht * 0.35
+            htu = crown - zcu
+            if htu > 0 and abs(x) < wu:
+                z = max(z, zcu + htu * math.sqrt(max(0.0, 1 - (x / wu) ** 2)) ** 0.85)
+        return z
+
+    def fuse_ring(y, zc, hw, ht, hb):
+        pts = []
+        for k in range(n):
+            a = 2 * math.pi * k / n + math.pi / n
+            c, s_ = math.cos(a), math.sin(a)
+            x = hw * c
+            if s_ >= 0:
+                z = top_z(y, x)
+                # keep the side points on the tube outline where the hump does not reach
+                z = max(z, zc + ht * s_) if abs(x) > hw * 0.98 else z
+            else:
+                z = zc + hb * s_
+            pts.append(Vector((x, y, z)))
+        return pts
+
+    rings = [fuse_ring(*row) for row in spec]
+    # extra rings along the hump so its front and back slopes are smooth
+    extra = [32.2, 31.4, 30.6, 30.0, 28.6, 27.7, 25.8, 6.0, 4.0, 2.4, 0.6, -0.4]
+    allrows = sorted([r[0] for r in spec] + extra, reverse=True)
+    rings = [fuse_ring(y, *main_at(y)) for y in allrows]
+    spec_y = allrows
     f_start = len(body.faces)
     body.loft([Vector((0, 33.25, -0.75))] + rings, M["white"])
     belly_i = body._mi(M["belly"])
@@ -128,23 +204,32 @@ def build():
         zc = sum(body.verts[v].z for v in body.faces[fi]) / len(body.faces[fi])
         yc = sum(body.verts[v].y for v in body.faces[fi]) / len(body.faces[fi])
         ring_z = 0.0 if yc > -24 else (yc + 24) * -0.14
-        if zc < ring_z - 1.05:
+        if zc < ring_z - 1.25:
             body.face_mat[fi] = belly_i
 
-    def ht_at(y):
-        """upper half height of the fuselage section at station y (hump)."""
-        for (y0, _z0, _w0, h0, _b0), (y1, _z1, _w1, h1, _b1) in zip(spec, spec[1:]):
-            if y1 <= y <= y0:
-                f = (y0 - y) / (y0 - y1)
-                return h0 + (h1 - h0) * f
-        return R
+    def side_x(y, z):
+        """Outermost x of the fuselage surface at height z (bisection on the top profile)."""
+        zc, hw, ht, hb = main_at(y)
+        if z <= zc:
+            return hw * math.sqrt(max(0.0, 1 - ((z - zc) / hb) ** 2))
+        lo, hi = 0.0, hw
+        if top_z(y, 0.0) < z:
+            return 0.0
+        for _ in range(30):
+            mid = (lo + hi) / 2
+            if top_z(y, mid) >= z:
+                lo = mid
+            else:
+                hi = mid
+        return lo
 
     def side_quad(y0, y1, z0, z1, mat, side, off=0.02):
         pts = []
         for (y, z) in ((y0, z0), (y1, z0), (y1, z1), (y0, z1)):
-            h = ht_at(y) if z > 0 else R
-            x = R * math.sqrt(max(0.0, 1.0 - (z / h) ** 2))
-            nrm = Vector((x / R ** 2, 0, z / h ** 2)).normalized()
+            x = side_x(y, z)
+            # outward normal from the local slope of the outline
+            x2 = side_x(y, z + 0.05)
+            nrm = Vector((1.0, 0, (x - x2) / 0.05)).normalized()
             p = Vector((x, y, z)) + nrm * off
             pts.append(Vector((p.x * side, p.y, p.z)))
         if side < 0:
@@ -163,13 +248,22 @@ def build():
             side_quad(b2, a2, -0.35, 1.75, M["door"], side, 0.015)
             side_quad(b2 - 0.3, a2 + 0.3, 1.0, 1.4, M["glass"], side, 0.024)
         # stretched upper deck windows
-        y = 22.4
-        while y > 5.2:
-            side_quad(y, y - 0.24, 3.45, 3.78, M["glass"], side)
+        y = 24.0
+        while y > 5.6:
+            side_quad(y, y - 0.24, 4.05, 4.40, M["glass"], side)
             y -= 0.53
+        # cockpit side windows on the nose slope
+        side_quad(31.25, 30.65, 1.75, 2.35, M["glass"], side, 0.03)
+        side_quad(30.55, 29.85, 2.35, 3.05, M["glass"], side, 0.03)
+        side_quad(29.70, 29.05, 2.95, 3.55, M["glass"], side, 0.03)
         # dark green cheat line with gold pinstripe
-        side_quad(27.0, -27.0, -0.25, 0.35, M["navy"], side, 0.017)
-        side_quad(27.0, -27.0, -0.42, -0.32, M["gold"], side, 0.017)
+        # in short pieces so they follow the fuselage where it tapers
+        yy = 27.0
+        while yy > -27.0:
+            y2 = max(-27.0, yy - 2.0)
+            side_quad(yy, y2, -0.25, 0.35, M["navy"], side, 0.03)
+            side_quad(yy, y2, -0.42, -0.32, M["gold"], side, 0.03)
+            yy = y2
 
     # cockpit windscreen on the upper nose
     def face_quads(k, i0, i1):
@@ -177,9 +271,11 @@ def build():
             a2, b2 = rings[i], rings[i + 1]
             yield a2[k], a2[(k + 1) % n], b2[(k + 1) % n], b2[k]
 
-    for k in range(3, 10):
-        for A, B, Cc, D in face_quads(k, 2, 3):
-            C.quad_overlay(deco, A, B, Cc, D, 0.0, 1.0, 0.30, 0.78, 0.03, M["glass"])
+    # cockpit windows on the front of the upper deck (between the rings at y 30.0 and 28.6)
+    i0 = spec_y.index(30.6)
+    for k in range(6, 12):
+        for A, B, Cc, D in face_quads(k, i0, i0 + 1):
+            C.quad_overlay(deco, A, B, Cc, D, 0.08, 0.92, 0.1, 0.8, 0.03, M["glass"])
 
     # ================================================================ wings
     flap_x = (3.4, 21.3)
@@ -347,7 +443,7 @@ def build():
             bogie(b, x, y_g, axle_z, wheel_r, 0.44, 2, 0.62)
         b.build(f"gear_main_{sfx}", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))))
 
-    C.empty("cam_cockpit", (0.0, 28.5, 2.55))
+    C.empty("cam_cockpit", (-0.55, 28.9, 4.0))
 
     path = C.export_glb("b747.glb")
     print(f"[b747] tris={C.count_tris()} -> {path}")

@@ -1,7 +1,7 @@
 import { approach, clamp } from './math';
 import type { ControlInput } from './FlightPhysics';
 
-export type GameAction = 'flaps' | 'engine' | 'gear' | 'camera' | 'pause' | 'reset' | 'nav';
+export type GameAction = 'flaps' | 'engine' | 'gear' | 'camera' | 'pause' | 'reset' | 'nav' | 'parkBrake' | 'hud';
 
 const PITCH_DOWN = ['KeyW', 'ArrowUp'];
 const PITCH_UP = ['KeyS', 'ArrowDown'];
@@ -15,6 +15,8 @@ const BRAKE = ['KeyB'];
 
 const ACTIONS: Record<string, GameAction> = {
   KeyF: 'flaps',
+  Period: 'parkBrake',
+  KeyH: 'hud',
   KeyI: 'engine',
   KeyG: 'gear',
   KeyC: 'camera',
@@ -40,6 +42,8 @@ export class Input implements ControlInput {
   throttle = 0;
   brakeKey = false;
   brakeTouch = false;
+  /** parking brake (cockpit knob or the . key) */
+  parkingBrake = false;
   sensitivity = 1;
   invertPitch = false;
   /** set by any user gesture; used to unlock audio */
@@ -49,7 +53,7 @@ export class Input implements ControlInput {
   private readonly listeners = new Set<(a: GameAction) => void>();
 
   get brakes(): boolean {
-    return this.brakeKey || this.brakeTouch;
+    return this.brakeKey || this.brakeTouch || this.parkingBrake;
   }
 
   attach(): void {

@@ -15,7 +15,7 @@ export interface ChatLine {
   at?: number;
 }
 
-const STORE = 'lpf-chat-v1';
+const STORE = 'lpf-chat-v2';
 const MAX_LINES = 120;
 
 /**
@@ -41,7 +41,7 @@ export class ChatPanel {
   constructor(parent: HTMLElement) {
     try {
       const s = JSON.parse(localStorage.getItem(STORE) ?? '{}') as { min?: unknown; tab?: unknown };
-      this.minimized = s.min === true;
+      this.minimized = s.min !== false;
       if (s.tab === 'group') this.tab = 'group';
     } catch {
       /* defaults */

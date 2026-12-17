@@ -118,6 +118,16 @@ export class World implements GroundProvider {
   readonly city: City;
   readonly textures: THREE.Texture[];
   private readonly rwy: RunwayRect[];
+  /** taxiways and aprons (generated airports): hard surface on the terrain */
+  private readonly paved: { cx: number; cz: number; fx: number; fz: number; halfL: number; halfW: number }[] = [];
+  /** solid things that are not OSM buildings (terminals, hangars, towers); returns a roof height or -Infinity */
+  extraObstacle: ((x: number, z: number, y: number) => number) | null = null;
+  extraObstacleNear: ((x: number, z: number) => number) | null = null;
+
+  /** Registers a paved rectangle (centre, forward unit vector in x/z, half sizes). */
+  addPaved(cx: number, cz: number, fx: number, fz: number, halfL: number, halfW: number): void {
+    this.paved.push({ cx, cz, fx, fz, halfL, halfW });
+  }
   private readonly mask: { w: number; data: Uint8Array; meta: AreaMeta };
 
   private constructor(root: THREE.Object3D, airports: Airport[], terrain: Terrain, city: City,
@@ -273,16 +283,26 @@ export class World implements GroundProvider {
       }
     }
     out.height = this.terrain.height(x, z, normal);
+    for (const r of this.paved) {
+      const dx = x - r.cx;
+      const dz = z - r.cz;
+      if (Math.abs(dx * r.fx + dz * r.fz) <= r.halfL && Math.abs(dx * -r.fz + dz * r.fx) <= r.halfW) {
+        out.surface = 'runway';
+        return out;
+      }
+    }
     out.surface = this.isWater(x, z) ? 'water' : 'ground';
     return out;
   }
 
   obstacleTop(x: number, z: number, y: number): number {
-    return this.city.buildingTop(x, z, y);
+    const t = this.city.buildingTop(x, z, y);
+    return this.extraObstacle ? Math.max(t, this.extraObstacle(x, z, y)) : t;
   }
 
   obstacleNear(x: number, z: number): number {
-    return this.city.maxTopNear(x, z);
+    const t = this.city.maxTopNear(x, z);
+    return this.extraObstacleNear ? Math.max(t, this.extraObstacleNear(x, z)) : t;
   }
 
   /** Threshold position (wheels on the runway are handled by the caller) and heading quaternion. */

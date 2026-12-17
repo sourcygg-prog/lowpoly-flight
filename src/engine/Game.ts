@@ -8,6 +8,8 @@ import { CameraRig } from './CameraRig';
 import { Clouds } from './Clouds';
 import { SATELLITE_PRESETS, SatelliteLayer } from './Satellite';
 import { TREE_QUALITY, Trees } from './Trees';
+import { Cockpit, type CockpitAction } from './Cockpit';
+import { Airports } from './Airports';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
 import { Wreckage, type WreckBody } from './Wreckage';
@@ -34,6 +36,7 @@ import { CareerBoard, ResultDialog } from '../ui/CareerScreens';
 import { Career, Mission, RANKS, fmtTime, type Job } from './Career';
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
+const _ndc = new THREE.Vector2();
 const RAD = 180 / Math.PI;
 /** pseudo airport id for the airborne start over the city */
 export const AIR_START = 'AIR';
@@ -79,6 +82,14 @@ export class Game {
   private paused = true;
   private started = false;
   private navIndex = -1;
+  private readonly cockpits = new Map<AircraftId, Cockpit>();
+  private readonly raycaster = new THREE.Raycaster();
+  private cpTip: HTMLElement | null = null;
+  private cpDrag: { id: number; y: number; thr: number; moved: boolean } | null = null;
+  private hudFull = false;
+  private airfields: Airports | null = null;
+  /** airport whose taxi route is shown while on the ground */
+  private routeAp: string | null = null;
   private last = 0;
   private crashShown = false;
   /** seconds since the crash (dialog is shown after the wreck has settled a bit) */
@@ -144,6 +155,11 @@ export class Game {
       this.sat = new SatelliteLayer(this.world.terrain, SATELLITE_PRESETS[this.settings.quality] ?? SATELLITE_PRESETS.medium);
       this.sat.enabled = this.settings.photos;
       this.scene.add(this.sat.root);
+      this.airfields = new Airports(this.world, this.world.city);
+      this.scene.add(this.airfields.root);
+      void Promise.all([this.loadPristine('a320'), this.loadPristine('b747')])
+        .then(([a320, b747]) => this.airfields?.placeStatics({ a320, b747 }))
+        .catch((e) => console.warn('parked aircraft:', e));
       const trees = new Trees(this.world.terrain, TREE_QUALITY[this.settings.quality] ?? TREE_QUALITY.medium);
       try {
         await trees.load(BASE);
@@ -174,6 +190,7 @@ export class Game {
     this.input.attach();
     this.input.onAction((a) => this.onAction(a));
     this.input.onFirstGesture = () => this.audio.unlock();
+    this.attachCockpitPointer();
     this.rig.attach(this.canvas);
     this.rig.onGesture = () => this.audio.unlock();
 
@@ -340,6 +357,11 @@ export class Game {
         const scene = await this.loadPristine(id);
         model = new AircraftModel({ scene: scene.clone(true) }, cfg, this.envMap);
         this.models.set(id, model);
+        // airliners: sit in the captain's (left) seat, so the centre post is not in the way
+        if (cfg.kind !== 'fighter' && Math.abs(model.cockpitEye.x) < 0.2) model.cockpitEye.x = -0.5;
+        const cp = new Cockpit(cfg.kind, model.cockpitEye);
+        model.root.add(cp.root);
+        this.cockpits.set(id, cp);
         this.recorders.set(id, new ReplayRecorder(model));
       }
       if (this.model) {
@@ -413,6 +435,9 @@ export class Game {
   }
 
   private spawn(id: string): void {
+    this.routeAp = null;
+    this.airfields?.showRoute(null);
+    this.input.parkingBrake = false;
     this.clearWreck();
     this.input.clearAxes();
     this.rig.snap();
@@ -430,9 +455,19 @@ export class Game {
       return;
     }
     const ap = this.airport(id);
+    this.input.throttle = 0;
+    const stand = this.airfields?.stand(ap.id, slot);
+    if (stand) {
+      // parked at the apron: engines off, parking brake set, taxi out along the blue line
+      this.physics.reset(stand.position, stand.quaternion);
+      this.input.parkingBrake = true;
+      this.routeAp = ap.id;
+      this.airfields?.showRoute(ap.id, stand.position);
+      this.hud.flash(`${ap.id} STAND · ENGINE OFF · PARKING BRAKE SET (.)`, 'info', 6);
+      return;
+    }
     const { position, quaternion } = this.world.runwayStart(ap, ({ fighter: 80, narrow: 105, wide: 130 }[this.physics.cfg.kind]) + (slot % 4) * 140);
     this.physics.reset(position, quaternion);
-    this.input.throttle = 0;
     this.hud.flash(`${this.airportLabel(ap)}  ENGINE OFF`, 'info', 5);
   }
 
@@ -464,6 +499,13 @@ export class Game {
       case 'camera':
         this.rig.cycle();
         break;
+      case 'parkBrake':
+        this.input.parkingBrake = !this.input.parkingBrake;
+        this.hud.flash(this.input.parkingBrake ? 'PARKING BRAKE SET' : 'PARKING BRAKE RELEASED', 'info', 2);
+        break;
+      case 'hud':
+        this.hudFull = !this.hudFull;
+        break;
       case 'nav': {
         this.navIndex = this.navIndex + 1 >= this.world.airports.length ? -1 : this.navIndex + 1;
         break;
@@ -471,6 +513,90 @@ export class Game {
       default:
         break;
     }
+  }
+
+  // ------------------------------------------------------------------ cockpit controls
+  /** Pointer on the canvas in cockpit view: hover, click and drag the 3D controls. */
+  private attachCockpitPointer(): void {
+    const c = this.canvas;
+    c.addEventListener('pointerdown', (e) => {
+      const hit = this.cockpitHit(e.clientX, e.clientY);
+      if (!hit) return;
+      // the control takes the gesture: the camera does not turn
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      c.setPointerCapture?.(e.pointerId);
+      if (hit === 'throttle') {
+        this.cpDrag = { id: e.pointerId, y: e.clientY, thr: this.input.throttle, moved: false };
+        return;
+      }
+      this.cockpitAction(hit);
+    }, { capture: true });
+    c.addEventListener('pointermove', (e) => {
+      const d = this.cpDrag;
+      if (d && d.id === e.pointerId) {
+        e.stopImmediatePropagation();
+        // drag up (away from you) = more thrust
+        this.input.throttle = clamp(d.thr + (d.y - e.clientY) / 220, 0, 1);
+        d.moved = true;
+        return;
+      }
+      if (e.buttons === 0 && e.pointerType === 'mouse') this.cockpitHit(e.clientX, e.clientY, true);
+    }, { capture: true });
+    const end = (e: PointerEvent) => {
+      if (this.cpDrag && this.cpDrag.id === e.pointerId) {
+        e.stopImmediatePropagation();
+        this.cpDrag = null;
+      }
+    };
+    c.addEventListener('pointerup', end, { capture: true });
+    c.addEventListener('pointercancel', end, { capture: true });
+  }
+
+  private cockpitHit(x: number, y: number, hoverOnly = false): CockpitAction | null {
+    if (!this.started || this.paused || this.rig.mode !== 'cockpit' || this.physics.crashed) return null;
+    const cp = this.cockpits.get(this.physics.cfg.id);
+    if (!cp || !cp.root.visible) return null;
+    const r = this.canvas.getBoundingClientRect();
+    _ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(_ndc, this.rig.camera);
+    this.raycaster.far = 3;
+    const hits = this.raycaster.intersectObjects(cp.interactive.map((k) => k.mesh), true);
+    const h = hits[0];
+    const action = (h?.object.userData.cockpit as CockpitAction | undefined) ?? null;
+    let top: THREE.Object3D | null = h ? h.object : null;
+    while (top && !cp.interactive.some((k) => k.mesh === top)) top = top.parent;
+    const label = top ? cp.interactive.find((k) => k.mesh === top)?.label ?? '' : '';
+    this.setCockpitHover(top, x - r.left, y - r.top, label);
+    return hoverOnly ? null : action;
+  }
+
+  private setCockpitHover(obj: THREE.Object3D | null, x: number, y: number, label = ''): void {
+    this.cockpits.get(this.physics.cfg.id)?.setHover(obj);
+    if (!this.cpTip) {
+      this.cpTip = document.createElement('div');
+      this.cpTip.className = 'cockpit-tip hidden';
+      this.ui.appendChild(this.cpTip);
+    }
+    const tip = this.cpTip;
+    tip.classList.toggle('hidden', !obj);
+    this.canvas.style.cursor = obj ? 'pointer' : '';
+    if (obj) {
+      tip.textContent = label;
+      tip.style.left = `${x}px`;
+      tip.style.top = `${y}px`;
+    }
+  }
+
+  private cockpitAction(a: CockpitAction): void {
+    const p = this.physics;
+    if (this.paused) return;
+    if (a === 'gear') this.onAction('gear');
+    else if (a === 'engine') this.onAction('engine');
+    else if (a === 'parkBrake') this.onAction('parkBrake');
+    else if (a === 'flapsUp') p.flapsIndex = Math.max(0, p.flapsIndex - 1);
+    else if (a === 'flapsDown') p.flapsIndex = Math.min(FLAP_STOPS.length - 1, p.flapsIndex + 1);
+    this.audio.unlock();
   }
 
   private openMenu(flying = true): void {
@@ -596,6 +722,16 @@ export class Game {
     if (this.started) {
       const hs = this.hudState();
       this.hud.update(hs, dt);
+      const cp = this.cockpits.get(cfg.id);
+      const inCockpit = this.rig.mode === 'cockpit' && !this.wreckFocus && !p.crashed;
+      this.hud.setLayout(inCockpit ? (cfg.kind === 'fighter' ? 'hud' : 'cockpit') : this.hudFull ? 'full' : 'compact');
+      cp?.update(dt, {
+        ias: hs.ias, alt: hs.alt, vsi: hs.vsi, hdg: hs.hdg, pitch: hs.pitch, roll: hs.roll,
+        throttle: input.throttle, spool: p.spool, flaps: p.flapsDeg, flapsTarget: FLAP_STOPS[p.flapsIndex],
+        gearDown: p.gearDown, gearPos: p.gearPos, engine: p.engine, parkBrake: this.input.parkingBrake,
+        brakes: input.brakes, navId: hs.nav.id, navBrg: hs.nav.brg, navDst: hs.nav.dstNm, g: p.gLoad, stall: p.stallWarning,
+      }, inCockpit);
+      if (!inCockpit) this.setCockpitHover(null, 0, 0);
       this.missionFrame(this.paused ? 0 : dt, hs.agl);
       this.flightUi.update(hs.hdg, cam, m.root.position, this.uiTarget(), this.canvas.clientWidth, this.canvas.clientHeight);
       this.touch.update({
@@ -847,7 +983,7 @@ export class Game {
       this.beginFlight();
     });
     start.set(this.physics.cfg.name, `${this.spawnLabel(job.from)} → ${job.to}`, job.brief,
-      job.payload > 0 ? `PAYLOAD ${(job.payload / 1000).toFixed(1)} T · ENGINE OFF` : 'ENGINE OFF, BRAKES FREE');
+      job.payload > 0 ? `PAYLOAD ${(job.payload / 1000).toFixed(1)} T · AT THE STAND` : 'AT THE STAND · PARKING BRAKE SET');
   }
 
   private missionFrame(dt: number, aglFt: number): void {
@@ -912,6 +1048,17 @@ export class Game {
   }
 
   private uiTarget(): UiTarget | null {
+    // on the ground at the start: guide to the holding point of the runway
+    const site = this.routeAp ? this.airfields?.sites.get(this.routeAp) : undefined;
+    if (site) {
+      const pos = this.model.root.position;
+      if (!this.physics.onGround || Math.hypot(site.hold.x - pos.x, site.hold.z - pos.z) < 40) {
+        this.routeAp = null;
+        this.airfields?.showRoute(null);
+      } else {
+        return { x: site.hold.x, y: this.world.terrain.height(site.hold.x, site.hold.z) + 8, z: site.hold.z, label: `HOLD SHORT RWY ${site.ap.designator.split('/')[0]}` };
+      }
+    }
     const ms = this.mission;
     if (ms) {
       const t = ms.target();
@@ -964,7 +1111,7 @@ export class Game {
       this.beginFlight();
     });
     start.set(this.physics.cfg.name, this.spawnLabel(this.settings.airportId), this.world.terrain.meta.attribution,
-      this.settings.airportId === AIR_START ? 'ENGINE RUNNING, 1500 FT AGL' : 'ENGINE OFF, BRAKES FREE');
+      this.settings.airportId === AIR_START ? 'ENGINE RUNNING, 1500 FT AGL' : 'PARKED AT THE STAND · PARKING BRAKE SET');
   }
 
   private chooseAircraft(id: AircraftId): void {

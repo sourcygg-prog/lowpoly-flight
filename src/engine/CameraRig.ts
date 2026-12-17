@@ -73,7 +73,8 @@ export class CameraRig {
     }
     this.mode = m;
     this.yawOff = 0;
-    this.pitchOff = 0;
+    // in the cockpit look slightly down, so the panel and the outside are both in view
+    this.pitchOff = m === 'cockpit' ? -0.16 : 0;
     this.zoom = 1;
   }
 

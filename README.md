@@ -15,6 +15,8 @@
 - Kollisionen zwischen Spielern in der Luft, mit teilegenauem Schaden
 - Live-Chat mit den Kanälen GLOBAL und FRIENDS/GROUP, immer sichtbar und minimierbar
 - HUD mit IAS, ALT, VSI, Kursband und künstlichem Horizont, dazu Kompass oben links, Auftragsliste oben rechts und ein Zielmarker in der Welt
+- Cockpit-Ansicht (C) mit 3D-Cockpit: Bildschirme mit Live-Anzeigen, Schubhebel zum Ziehen, Fahrwerkshebel, Klappenhebel, Triebwerksschalter und Parkbremse zum Anklicken
+- Echte Flughafenanlagen: Rollwege, Vorfeld mit Parkpositionen, Terminal mit Fluggastbrücken, Tower, Hangars, abgestellte Flugzeuge. Start an der Parkposition, eine blaue Linie zeigt den Weg zur Startbahn
 - Prozeduraler Sound per Web Audio
 
 Alle 3D-Modelle werden per Skript in Blender erzeugt (`blender_scripts/`). Die fertigen `.glb`-Dateien liegen bereits in `public/models/`.
@@ -53,6 +55,8 @@ Produktions-Build: `npm run build`, danach `npm run preview` (Port 4173).
 | B (halten) | Bremsen |
 | I | Triebwerk starten / abstellen |
 | G | Fahrwerk |
+| . | Parkbremse |
+| H | Alle Instrumente ein / aus (Standard: schmale Leiste unten) |
 | C | Kamera: Verfolger / Cockpit / Orbit |
 | N | Navigationsziel wechseln |
 | R | Flug zurücksetzen (Karriere: Auftrag neu starten) |

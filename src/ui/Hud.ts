@@ -136,20 +136,24 @@ export class Hud {
     // status strip
     const status = el('div', 'hud-status panel', this.root);
     isolate(status);
-    const cell = (key: string, label: string) => {
-      const c = el('div', 'cell', status);
+    const cell = (key: string, label: string, cls = '') => {
+      const c = el('div', `cell ${cls}`, status);
       el('span', 'label', c, label);
       this.t[key] = new Txt(el('span', 'num', c, '--'));
       this.cells[key] = c;
     };
+    cell('spd', 'SPD', 'c-compact');
+    cell('altc', 'ALT', 'c-compact');
+    cell('vs', 'V/S', 'c-compact');
+    cell('hdgc', 'HDG', 'c-compact');
     cell('thr', 'THR');
     cell('ab', 'AB');
     cell('flaps', 'FLAPS');
     cell('gear', 'GEAR');
     cell('brk', 'BRK');
     cell('eng', 'ENG');
-    cell('aoa', 'AOA');
-    cell('g', 'G');
+    cell('aoa', 'AOA', 'c-full');
+    cell('g', 'G', 'c-full');
 
     // warnings
     const w = el('div', 'hud-warn', this.root);
@@ -166,6 +170,15 @@ export class Hud {
     this.spdCtx = hiDpiCanvas(this.spdCanvas);
     this.altCtx = hiDpiCanvas(this.altCanvas);
     this.attCtx = hiDpiCanvas(this.attCanvas);
+  }
+
+  /**
+   * full: all avionics; compact: one instrument strip at the bottom (default, like the
+   * flight sims); cockpit: nothing but warnings, the 3D panel has the instruments;
+   * hud: fighter cockpit, warnings plus the green attitude HUD.
+   */
+  setLayout(layout: 'full' | 'compact' | 'cockpit' | 'hud'): void {
+    for (const l of ['full', 'compact', 'cockpit', 'hud']) toggleClass(this.root, `lay-${l}`, l === layout);
   }
 
   setVisible(v: boolean): void {
@@ -227,6 +240,10 @@ export class Hud {
     this.t.aoa.set(s.alpha.toFixed(1));
     stateClass(this.cells.aoa, ['warn'], s.stallWarning ? 'warn' : null);
     this.t.g.set(s.g.toFixed(1));
+    this.t.spd.set(String(Math.max(0, Math.round(s.ias))));
+    this.t.altc.set(String(Math.round(s.alt / 10) * 10));
+    this.t.vs.set(`${vsi > 0 ? '+' : ''}${vsi}`);
+    this.t.hdgc.set(String(hdg === 0 ? 360 : hdg).padStart(3, '0'));
 
     toggleClass(this.warn.stall, 'hidden', !s.stallWarning);
     toggleClass(this.warn.pullUp, 'hidden', !s.pullUp);

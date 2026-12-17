@@ -95,6 +95,8 @@ export class City {
   private readonly height: Float32Array;
   private readonly base: Float32Array;
   private readonly area: Float32Array;
+  /** buildings replaced by something else (generated airports): neither drawn nor solid */
+  private excluded: Uint8Array | null = null;
   private readonly minX: Float32Array;
   private readonly maxX: Float32Array;
   private readonly minZ: Float32Array;
@@ -355,6 +357,21 @@ export class City {
     }
   }
 
+  /** Hides and un-solids every building whose centre passes the test. Call before the first update. */
+  exclude(test: (x: number, z: number) => boolean): number {
+    const ex = this.excluded ?? new Uint8Array(this.count);
+    let n = 0;
+    for (let b = 0; b < this.count; b += 1) {
+      if (ex[b]) continue;
+      if (test((this.minX[b] + this.maxX[b]) / 2, (this.minZ[b] + this.maxZ[b]) / 2)) {
+        ex[b] = 1;
+        n += 1;
+      }
+    }
+    this.excluded = ex;
+    return n;
+  }
+
   /** Building indices inside a block at its level. */
   private *buildingsOf(bl: Block): Generator<number> {
     const span = 1 << bl.level;
@@ -364,7 +381,7 @@ export class City {
         const t = ty * T + tx;
         const s = this.tileStart[t];
         if (s < 0) continue;
-        for (let b = s; b < s + this.tileCount[t]; b += 1) yield b;
+        for (let b = s; b < s + this.tileCount[t]; b += 1) if (!this.excluded?.[b]) yield b;
       }
     }
   }
@@ -510,6 +527,7 @@ export class City {
     let top = -Infinity;
     for (let k = this.cellStart[cell]; k < this.cellStart[cell + 1]; k += 1) {
       const b = this.cellItems[k];
+      if (this.excluded?.[b]) continue;
       if (x < this.minX[b] || x > this.maxX[b] || z < this.minZ[b] || z > this.maxZ[b]) continue;
       const roof = this.base[b] + 0.6 + this.height[b];
       if (roof < y || roof <= top) continue;

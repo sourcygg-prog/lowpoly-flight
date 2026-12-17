@@ -56,6 +56,8 @@ export class StartDialog {
     const steps = el('div', 'start-meta', body);
     for (const [k, v] of [
       ['I', 'START ENGINE'],
+      ['.', 'PARKING BRAKE OFF'],
+      ['Q / E', 'STEER, FOLLOW THE BLUE LINE'],
       ['SHIFT', 'THROTTLE UP'],
       ['S / DOWN', 'ROTATE'],
       ['G', 'GEAR UP'],

@@ -1680,3 +1680,66 @@ body {
   letter-spacing: 0.12em;
   color: #4fd1ff;
 }
+
+/* ------------------------------------------------------------------ HUD layouts */
+.hud .cell.c-compact {
+  display: none;
+}
+.hud.lay-compact .cell.c-compact {
+  display: flex;
+}
+.hud.lay-compact .cell.c-full,
+.hud.lay-compact .tape,
+.hud.lay-compact .hud-vsi,
+.hud.lay-compact .hud-gs,
+.hud.lay-compact .hud-attitude,
+.hud.lay-compact .hud-heading,
+.hud.lay-compact .hud-nav {
+  display: none !important;
+}
+.hud.lay-cockpit > *:not(.hud-warn):not(.hud-msg),
+.hud.lay-hud > *:not(.hud-warn):not(.hud-msg):not(.hud-attitude) {
+  display: none !important;
+}
+.hud.lay-compact .hud-status {
+  background: rgba(14, 20, 28, 0.72);
+  border-radius: 8px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.hud.lay-compact .hud-msg,
+.hud.lay-cockpit .hud-msg,
+.hud.lay-hud .hud-msg {
+  top: auto;
+  bottom: calc(var(--safe-b) + 88px);
+}
+
+/* smaller compass, no NAV box: the compass shows the target */
+.gui-compass canvas {
+  width: 124px;
+  height: 124px;
+}
+
+/* touch buttons only on touch screens */
+@media (hover: hover) and (pointer: fine) {
+  .tc-buttons,
+  .tc-throttle {
+    display: none !important;
+  }
+}
+
+.cockpit-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 4px 8px;
+  font: 600 11px/1 var(--sans);
+  letter-spacing: 0.06em;
+  color: #fff;
+  background: rgba(14, 20, 28, 0.85);
+  border: 1px solid #4fd1ff;
+  border-radius: 4px;
+  pointer-events: none;
+  white-space: nowrap;
+  transform: translate(14px, 14px);
+}
