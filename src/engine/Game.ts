@@ -10,6 +10,7 @@ import { SATELLITE_PRESETS, SatelliteLayer } from './Satellite';
 import { TREE_QUALITY, Trees } from './Trees';
 import { Cockpit, type CockpitAction } from './Cockpit';
 import { Airports } from './Airports';
+import { GroundOps } from './GroundOps';
 import type { Account } from '../net/Account';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
@@ -38,6 +39,7 @@ import { Career, Mission, RANKS, fmtTime, type Job } from './Career';
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const _ndc = new THREE.Vector2();
+const _tugEye = new THREE.Vector3(0, 2.3, 1.0);
 const RAD = 180 / Math.PI;
 /** pseudo airport id for the airborne start over the city */
 export const AIR_START = 'AIR';
@@ -89,6 +91,9 @@ export class Game {
   private cpDrag: { id: number; y: number; thr: number; moved: boolean } | null = null;
   private hudFull = false;
   private airfields: Airports | null = null;
+  /** tow tractor phase at the stand (null when flying or after release) */
+  private ground: GroundOps | null = null;
+  private tugUi: HTMLElement | null = null;
   /** airport whose taxi route is shown while on the ground */
   private routeAp: string | null = null;
   private last = 0;
@@ -452,6 +457,7 @@ export class Game {
   }
 
   private spawn(id: string): void {
+    this.endGroundOps(true);
     this.routeAp = null;
     this.airfields?.showRoute(null);
     this.input.parkingBrake = false;
@@ -479,8 +485,8 @@ export class Game {
       this.physics.reset(stand.position, stand.quaternion);
       this.input.parkingBrake = true;
       this.routeAp = ap.id;
-      this.airfields?.showRoute(ap.id, stand.position);
-      this.hud.flash(`${ap.id} STAND · ENGINE OFF · PARKING BRAKE SET (.)`, 'info', 6);
+      this.startGroundOps();
+      this.hud.flash(`${ap.id} STAND · DRIVE THE TOW TRACTOR TO THE NOSE GEAR`, 'info', 6);
       return;
     }
     const { position, quaternion } = this.world.runwayStart(ap, ({ fighter: 80, narrow: 105, wide: 130 }[this.physics.cfg.kind]) + (slot % 4) * 140);
@@ -522,6 +528,9 @@ export class Game {
         break;
       case 'hud':
         this.hudFull = !this.hudFull;
+        break;
+      case 'tug':
+        if (this.ground && !this.ground.release()) this.hud.flash('TOW THE AIRCRAFT OUT OF THE STAND FIRST', 'caution', 2.5);
         break;
       case 'nav': {
         this.navIndex = this.navIndex + 1 >= this.world.airports.length ? -1 : this.navIndex + 1;
@@ -663,7 +672,15 @@ export class Game {
       return;
     }
 
-    if (!this.paused && !this.switching) {
+    const towing = this.ground && this.ground.phase !== 'done';
+    document.body.classList.toggle('tug-phase', !!towing);
+    if (this.ground) {
+      this.ground.update(dt, input, p, this.paused || !this.started);
+      const msg = this.ground.takeMessage();
+      if (msg) this.hud.flash(msg, 'info', 4);
+      if (this.ground.phase === 'done') this.endGroundOps(false);
+    }
+    if (!this.paused && !this.switching && !towing) {
       p.update(dt, c, this.world);
       this.checkCollisions(dt);
     }
@@ -716,6 +733,22 @@ export class Game {
     let focus = m.root.position;
     let focusQ = m.root.quaternion;
     let chaseDist = cfg.chaseDistance;
+    let eye = m.cockpitEye;
+    let chaseH = cfg.chaseHeight;
+    if (towing && this.ground) {
+      if (this.ground.phase === 'drive') {
+        // follow the tractor
+        focus = this.ground.tug.position;
+        focusQ = this.ground.tug.quaternion;
+        chaseDist = 14;
+        chaseH = 4.5;
+        eye = _tugEye;
+      } else {
+        // towing: stay behind the aircraft a bit further back so the tractor shows ahead
+        chaseDist = cfg.chaseDistance * 1.35;
+        chaseH = cfg.chaseHeight * 1.5;
+      }
+    }
     if (this.wreckFocus) {
       // follow the main wreck piece without its tumbling
       this.camFocus.lerp(this.wreckFocus.group.position, this.crashT < 0.05 ? 1 : 1 - Math.exp(-6 * dt));
@@ -726,9 +759,9 @@ export class Game {
     this.rig.update(dt, {
       position: focus,
       quaternion: focusQ,
-      cockpitEye: m.cockpitEye,
+      cockpitEye: eye,
       chaseDistance: chaseDist,
-      chaseHeight: cfg.chaseHeight * (this.wreckFocus ? 2 : 1),
+      chaseHeight: chaseH * (this.wreckFocus ? 2 : 1),
       shake: this.paused ? 0 : Math.max(p.buffet, this.crashT >= 0 && this.crashT < 1.2 && p.breakup ? 1.2 - this.crashT : 0),
     });
     const cam = this.rig.camera;
@@ -1011,6 +1044,10 @@ export class Game {
   }
 
   private missionFrame(dt: number, aglFt: number): void {
+    if (this.ground && this.ground.phase !== 'done') {
+      this.flightUi.setObjectives('PUSHBACK', this.ground.objectives());
+      return;
+    }
     const ms = this.mission;
     if (!ms) {
       this.flightUi.setObjectives(null, []);
@@ -1056,6 +1093,55 @@ export class Game {
     this.resultDlg?.show(ms.result, after > before ? RANKS[after].name : null);
   }
 
+  // ------------------------------------------------------------------ tow tractor
+  private startGroundOps(): void {
+    this.endGroundOps(true);
+    this.physics.update(0.05, this.controls, this.world); // settle on the gear
+    const g = new GroundOps(this.world.terrain, this.model.gearPoints, this.physics);
+    this.ground = g;
+    this.scene.add(g.root);
+    this.rig.snap();
+    if (!this.tugUi) {
+      const b = document.createElement('div');
+      b.className = 'tug-ui';
+      const skip = document.createElement('button');
+      skip.type = 'button';
+      skip.className = 'btn small';
+      skip.textContent = 'SKIP PUSHBACK';
+      skip.addEventListener('pointerdown', (e) => e.stopPropagation());
+      skip.addEventListener('click', () => {
+        if (this.ground) this.ground.skip(this.physics);
+      });
+      const rel = document.createElement('button');
+      rel.type = 'button';
+      rel.className = 'btn small primary';
+      rel.textContent = 'RELEASE (E)';
+      rel.addEventListener('pointerdown', (e) => e.stopPropagation());
+      rel.addEventListener('click', () => this.onAction('tug'));
+      b.append(skip, rel);
+      this.ui.appendChild(b);
+      this.tugUi = b;
+    }
+    this.tugUi.classList.remove('hidden');
+  }
+
+  /** Tractor phase over: control goes to the aircraft (or the phase is cancelled). */
+  private endGroundOps(cancel: boolean): void {
+    this.tugUi?.classList.add('hidden');
+    const g = this.ground;
+    if (!g) return;
+    this.ground = null;
+    if (cancel) {
+      g.dispose();
+      return;
+    }
+    // leave the tractor parked where it is for a while, then remove it
+    window.setTimeout(() => g.dispose(), 60000);
+    this.input.parkingBrake = false;
+    this.rig.snap();
+    if (this.routeAp) this.airfields?.showRoute(this.routeAp, this.physics.pos);
+  }
+
   /** R / reset / crash dialog: restart the job in career, otherwise the chosen airport. */
   private respawn(): void {
     const ms = this.mission;
@@ -1072,6 +1158,10 @@ export class Game {
   }
 
   private uiTarget(): UiTarget | null {
+    if (this.ground && this.ground.phase !== 'done') {
+      const t = this.ground.target(this.physics);
+      return { x: t.x, y: this.world.terrain.height(t.x, t.z) + 3, z: t.z, label: this.ground.phase === 'drive' ? 'AIRCRAFT NOSE' : 'TOW HERE' };
+    }
     // on the ground at the start: guide to the holding point of the runway
     const site = this.routeAp ? this.airfields?.sites.get(this.routeAp) : undefined;
     if (site) {

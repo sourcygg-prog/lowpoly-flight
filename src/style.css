@@ -1918,3 +1918,23 @@ body.in-cockpit .tc-buttons {
   letter-spacing: 0.08em;
   color: var(--label);
 }
+
+.tug-ui {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 140px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+body.tug-phase .tape,
+body.tug-phase .hud-vsi,
+body.tug-phase .hud-gs,
+body.tug-phase .hud-heading,
+body.tug-phase .hud-warn,
+body.tug-phase .tc-throttle,
+body.tug-phase .throttle-panel {
+  display: none !important;
+}

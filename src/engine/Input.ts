@@ -1,7 +1,7 @@
 import { approach, clamp } from './math';
 import type { ControlInput } from './FlightPhysics';
 
-export type GameAction = 'flaps' | 'engine' | 'gear' | 'camera' | 'pause' | 'reset' | 'nav' | 'parkBrake' | 'hud';
+export type GameAction = 'flaps' | 'engine' | 'gear' | 'camera' | 'pause' | 'reset' | 'nav' | 'parkBrake' | 'hud' | 'tug';
 
 const PITCH_DOWN = ['KeyW', 'ArrowUp'];
 const PITCH_UP = ['KeyS', 'ArrowDown'];
@@ -17,6 +17,7 @@ const ACTIONS: Record<string, GameAction> = {
   KeyF: 'flaps',
   Period: 'parkBrake',
   KeyH: 'hud',
+  KeyE: 'tug',
   KeyI: 'engine',
   KeyG: 'gear',
   KeyC: 'camera',
@@ -61,6 +62,11 @@ export class Input implements ControlInput {
     window.addEventListener('keyup', this.onKeyUp, { capture: true });
     window.addEventListener('blur', () => this.keys.clear());
     document.addEventListener('visibilitychange', () => this.keys.clear());
+  }
+
+  /** Whether a key (KeyboardEvent.code) is held right now. */
+  isDown(code: string): boolean {
+    return this.keys.has(code);
   }
 
   onAction(fn: (a: GameAction) => void): () => void {

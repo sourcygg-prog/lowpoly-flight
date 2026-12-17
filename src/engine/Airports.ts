@@ -609,6 +609,26 @@ export class Airports {
         }
         k += 2;
       }
+      // chevron arrows pointing along the route
+      const dx = (b.x - a.x) / len;
+      const dz = (b.z - a.z) / len;
+      for (let d = 15; d < len - 5; d += 30) {
+        const cx = a.x + dx * d;
+        const cz = a.z + dz * d;
+        const y = this.terrain.height(cx, cz) + 0.62;
+        // two arms of a ">" made of quads, 4 m long, 1.2 m wide
+        for (const sgn of [1, -1]) {
+          const tipX = cx + dx * 2;
+          const tipZ = cz + dz * 2;
+          const bx = cx - dx * 1.2 + nx * 2.6 * sgn;
+          const bz = cz - dz * 1.2 + nz * 2.6 * sgn;
+          const ox = dx * 1.3;
+          const oz = dz * 1.3;
+          pos.push(tipX, y, tipZ, bx, y, bz, bx - ox, y, bz - oz, tipX - ox, y, tipZ - oz);
+          idx.push(k, k + 1, k + 2, k, k + 2, k + 3, k, k + 2, k + 1, k, k + 3, k + 2);
+          k += 4;
+        }
+      }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
