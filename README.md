@@ -2,16 +2,19 @@
 
 3D-Flugsimulator für den Browser mit Vite, TypeScript und Three.js. Optimiert für das iPad mit externer Tastatur und Touch, läuft auch am Desktop.
 
-- Zwei Flugzeuge: F-15E Strike Eagle (Nachbrenner, hohe Rollrate) und Boeing 747 (schwer, lange Startstrecke, drehende Fans)
+- Drei Flugzeuge: F-15E Strike Eagle (Nachbrenner, hohe Rollrate), Airbus A320 und Boeing 747-300 (schwer, lange Startstrecke). Lackierungen sind frei erfunden, keine echten Airline-Logos
+- Karrieremodus: Frachtflüge, Passagierflüge, Überführungen, Schwerlast mit der 747 sowie Aufklärung und Tiefflug-Parcours mit der F-15E. Geld, Erfahrungspunkte und Ränge, Bonus für weiche Landungen. Der Fortschritt wird im Browser gespeichert
+- Luftbilder: Über das Gelände wird das echte Orthofoto von Geobasis NRW gestreamt, je nach Entfernung in passender Auflösung (abschaltbar unter Settings → Aerial photos)
+- 3D-Wälder aus den OSM-Waldflächen, Gebäude mit Fenstern, Gasometer Oberhausen und Tetraeder Bottrop als eigene Formen
 - Echte Karte von Gelsenkirchen und dem Ruhrgebiet (72 × 72 km) aus OpenStreetMap-Daten und SRTM-Höhen, mit rund 135.000 Gebäuden
 - 4 echte Flugplätze: Düsseldorf (EDDL), Dortmund (EDLW), Essen/Mülheim (EDLE), Schwarze Heide (EDLD), dazu ein Luftstart über Gelsenkirchen
 - Physik mit festem Zeitschritt: Auftrieb und Widerstand aus Fahrt, Anstellwinkel und Klappen, Strömungsabriss mit Buffet, Fahrwerksfederung, Bremsen, Bugradlenkung
 - Schadensmodell: Flugzeuge zerbrechen in einzelne Bauteile (Flügel, Leitwerk, Triebwerke, Rumpfsektionen, Fahrwerk), die als Wrackteile weiterfliegen
 - Crash-Replay ohne HUD mit Zeitlupe beim Aufschlag, überspringbar per SKIP (unten rechts) oder Enter
-- Home-Screen mit Singleplayer und Multiplayer: private Server für bis zu 8 Spieler und eine Freundesliste
+- Startmenü mit Karriere, Freiflug und Multiplayer: private Server für bis zu 8 Spieler und eine Freundesliste
 - Kollisionen zwischen Spielern in der Luft, mit teilegenauem Schaden
 - Live-Chat mit den Kanälen GLOBAL und FRIENDS/GROUP, immer sichtbar und minimierbar
-- HUD mit IAS, ALT, VSI, Kursband, künstlichem Horizont und Navigation zum nächsten Flughafen
+- HUD mit IAS, ALT, VSI, Kursband und künstlichem Horizont, dazu Kompass oben links, Auftragsliste oben rechts und ein Zielmarker in der Welt
 - Prozeduraler Sound per Web Audio
 
 Alle 3D-Modelle werden per Skript in Blender erzeugt (`blender_scripts/`). Die fertigen `.glb`-Dateien liegen bereits in `public/models/`.
@@ -52,7 +55,7 @@ Produktions-Build: `npm run build`, danach `npm run preview` (Port 4173).
 | G | Fahrwerk |
 | C | Kamera: Verfolger / Cockpit / Orbit |
 | N | Navigationsziel wechseln |
-| R | Flug zurücksetzen |
+| R | Flug zurücksetzen (Karriere: Auftrag neu starten) |
 | P / Esc | Pause und Einstellungen |
 
 Touch: ein Finger auf der Szene schaut sich um, zwei Finger zoomen. Links der Schubregler (ab 85 % Nachbrenner bei der F-15E), rechts FLAPS, GEAR, ENG, CAM und BRK.
@@ -75,6 +78,12 @@ Die Karte ist ein 72 × 72 km großer Ausschnitt um Gelsenkirchen (Mittelpunkt 5
 - **Höhen:** SRTM über die Mapzen Terrain Tiles (AWS Open Data), in Gelsenkirchen mit 150 m Raster, außen 600 m.
 
 Innerhalb der Stadtgrenze von Gelsenkirchen sind fast alle Gebäude ab 30 m² mit echtem Grundriss und Satteldächern enthalten. Im Umland sind es nur größere oder hohe Gebäude, damit Download und Speicher für das iPad tragbar bleiben. Gebäude werden zur Laufzeit in drei Detailstufen und in Kacheln gebaut, mit einem festen Zeitbudget pro Frame. Gebäude sind solide: Wer hineinfliegt, crasht.
+
+### Luftbilder und Wälder
+
+Die Luftbilder kommen zur Laufzeit vom WMS-Dienst von Geobasis NRW (`nw_dop_rgb`, Lizenz Datenlizenz Deutschland Zero 2.0). Ein Quadtree lädt nahe Kacheln in bis zu etwa 0,3 m pro Pixel und ferne gröber; pro Qualitätsstufe gibt es ein festes Limit für Kacheln und Texturen. Ohne Internet oder wenn der Dienst nicht antwortet, bleibt die OSM-Bodentextur sichtbar. Der Dienst erlaubt den Abruf von GitHub Pages und anderen normalen Webseiten.
+
+Die Waldmasken (`public/models/forest_near.png`, `forest_far.png`) werden aus den Bodentexturen erzeugt: `python blender_scripts/make_forest_mask.py`.
 
 Den Datensatz neu erzeugen (Python 3 mit `pyosmium`, `shapely`, `numpy`, `Pillow`, dazu `osmium-tool`):
 

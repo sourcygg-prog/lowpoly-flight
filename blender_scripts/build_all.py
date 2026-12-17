@@ -17,6 +17,7 @@ import struct  # noqa: E402
 import time  # noqa: E402
 import common as C  # noqa: E402
 import generate_f15e  # noqa: E402
+import generate_a320  # noqa: E402
 import generate_b747  # noqa: E402
 import generate_map  # noqa: E402
 
@@ -24,12 +25,14 @@ REQUIRED_NODES = {
     "f15e.glb": ["aileron_l", "aileron_r", "elevator_l", "elevator_r", "rudder_l", "rudder_r",
                  "flap_l", "flap_r", "gear_front", "gear_main_l", "gear_main_r",
                  "afterburner_l", "afterburner_r", "cam_cockpit"],
+    "a320.glb": ["aileron_l", "aileron_r", "elevator_l", "elevator_r", "rudder", "flap_l", "flap_r",
+                 "gear_front", "gear_main_l", "gear_main_r", "fan_1", "fan_2", "cam_cockpit"],
     "b747.glb": ["aileron_l", "aileron_r", "elevator_l", "elevator_r", "rudder", "flap_l", "flap_r",
                  "gear_front", "gear_main_l", "gear_main_r", "fan_1", "fan_2", "fan_3", "fan_4",
                  "cam_cockpit"],
     "world_map.glb": ["Terrain_Coarse", "Terrain_Fine", "Skirt", "Pavement", "Markings", "RunwayLights"],
 }
-TRI_BUDGET = {"f15e.glb": 6000, "b747.glb": 6000, "world_map.glb": 110000}
+TRI_BUDGET = {"f15e.glb": 6000, "a320.glb": 6000, "b747.glb": 6500, "world_map.glb": 110000}
 # produced by osm_extract.py (needs the OSM extract, not Blender) and committed
 DATA_FILES = ["ground_near.jpg", "ground_far.jpg", "water_mask.png", "buildings.bin", "buildings.json"]
 AIRPORT_KEYS = ["id", "name", "position", "headingDeg", "runwayLength", "runwayWidth", "elevation"]
@@ -101,6 +104,7 @@ def validate():
 def main():
     t0 = time.time()
     generate_f15e.build()
+    generate_a320.build()
     generate_b747.build()
     generate_map.build()
     print(f"[build_all] generated in {time.time() - t0:.1f}s")

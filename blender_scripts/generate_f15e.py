@@ -1,5 +1,5 @@
 """
-F-15E Strike Eagle - procedural low-poly model.
+F-15E Strike Eagle - procedural model, smooth shaded, USAF "Gunship Gray" (FS 36118).
 
 Run:  blender -b -P blender_scripts/generate_f15e.py
 Out:  public/models/f15e.glb
@@ -11,7 +11,10 @@ Approx. real dimensions: length 19.4 m, span 13.0 m, height 5.6 m.
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+except NameError:
+    pass
 
 import math  # noqa: E402
 from mathutils import Vector  # noqa: E402
@@ -20,11 +23,16 @@ import common as C  # noqa: E402
 
 def mats():
     return dict(
-        body=C.material("F15_Body", "#5D6468", roughness=0.62, metallic=0.12),
-        radome=C.material("F15_Radome", "#474D51", roughness=0.7, metallic=0.05),
-        panel=C.material("F15_Panel", "#535A5E", roughness=0.6, metallic=0.12),
-        canopy=C.material("F15_Canopy", "#34414B", roughness=0.08, metallic=0.55),
-        nozzle=C.material("F15_Nozzle", "#6E675F", roughness=0.42, metallic=0.75),
+        body=C.material("F15_Body", "#4E5357", roughness=0.58, metallic=0.14),
+        radome=C.material("F15_Radome", "#43484C", roughness=0.66, metallic=0.05),
+        panel=C.material("F15_Panel", "#474C50", roughness=0.56, metallic=0.14),
+        canopy=C.material("F15_Canopy", "#2F3A40", roughness=0.05, metallic=0.75),
+        frame=C.material("F15_CanopyFrame", "#3A3F43", roughness=0.5, metallic=0.2),
+        nozzle=C.material("F15_Nozzle", "#7A7268", roughness=0.40, metallic=0.80),
+        petal=C.material("F15_NozzlePetal", "#5C5650", roughness=0.45, metallic=0.70),
+        missile=C.material("F15_Missile", "#DADDDF", roughness=0.45, metallic=0.1),
+        seeker=C.material("F15_Seeker", "#20272C", roughness=0.1, metallic=0.6),
+        marking=C.material("F15_Marking", "#2E3235", roughness=0.6, metallic=0.1),
         dark=C.material("F15_Intake", "#121416", roughness=0.9),
         gear=C.material("Gear_Strut", "#C9CDD1", roughness=0.45, metallic=0.25),
         tire=C.material("Gear_Tire", "#1D1E20", roughness=0.92),
@@ -66,7 +74,7 @@ def build():
     body = C.MeshBuilder()
 
     # ---------------------------------------------------------------- forward fuselage
-    n = 16
+    n = 28
     secs = [
         Vector((0, 10.60, 0.04)),
         C.ring(10.05, 0.07, 0.22, 0.21, 0.20, n),
@@ -84,14 +92,21 @@ def build():
     # ---------------------------------------------------------------- canopy (tandem)
     can = [
         Vector((0, 6.75, 0.86)),
-        C.ring(6.10, 0.80, 0.40, 0.34, 0.12, 12),
-        C.ring(5.05, 0.82, 0.54, 0.66, 0.12, 12),
-        C.ring(3.80, 0.82, 0.56, 0.74, 0.12, 12),
-        C.ring(2.55, 0.82, 0.52, 0.62, 0.12, 12),
-        C.ring(1.55, 0.80, 0.40, 0.36, 0.12, 12),
+        C.ring(6.10, 0.80, 0.40, 0.34, 0.12, 20),
+        C.ring(5.05, 0.82, 0.54, 0.66, 0.12, 20),
+        C.ring(3.80, 0.82, 0.56, 0.74, 0.12, 20),
+        C.ring(2.55, 0.82, 0.52, 0.62, 0.12, 20),
+        C.ring(1.55, 0.80, 0.40, 0.36, 0.12, 20),
         Vector((0, 0.70, 0.86)),
     ]
     body.loft(can, M["canopy"])
+    # canopy frames: windscreen bow and the bar between the two cockpits
+    for (yb, wb) in ((5.70, 0.47), (3.15, 0.56)):
+        bow = [Vector((xx, yb, 0.82 + hh)) for xx, hh in
+               ((-wb, 0.0), (-wb * 0.75, 0.42), (-wb * 0.38, 0.64), (0.0, 0.72), (wb * 0.38, 0.64),
+                (wb * 0.75, 0.42), (wb, 0.0))]
+        for a, b2 in zip(bow, bow[1:]):
+            body.cylinder(a, b2, 0.035, 0.035, 6, M["frame"])
     # dorsal spine behind the canopy
     spine = [
         C.ring(1.90, 0.74, 0.46, 0.24, 0.25, 10),
@@ -102,7 +117,7 @@ def build():
     body.loft(spine, M["body"])
 
     # ---------------------------------------------------------------- centre body (+CFTs)
-    nb = 16
+    nb = 24
     bsecs = [
         C.ring(4.00, -0.06, 1.70, 0.48, 0.70, nb, p=4.0),
         C.ring(2.80, -0.03, 1.96, 0.56, 0.72, nb, p=4.0),
@@ -143,9 +158,20 @@ def build():
     # ---------------------------------------------------------------- engines / nozzles
     for side in (-1, 1):
         x = 0.68 * side
-        body.cylinder((x, -3.80, -0.05), (x, -8.15, -0.05), 0.66, 0.60, 14, M["body"], cap0=False, cap1=False)
-        body.cylinder((x, -8.15, -0.05), (x, -8.85, -0.05), 0.60, 0.53, 14, M["nozzle"], cap0=False, cap1=False)
-        body.cylinder((x, -8.85, -0.05), (x, -8.40, -0.05), 0.53, 0.40, 14, M["dark"], cap0=False, cap1=True)
+        body.cylinder((x, -3.80, -0.05), (x, -8.15, -0.05), 0.66, 0.60, 24, M["body"], cap0=False, cap1=False)
+        body.cylinder((x, -8.15, -0.05), (x, -8.45, -0.05), 0.60, 0.58, 24, M["nozzle"], cap0=False, cap1=False)
+        # convergent-divergent nozzle petals ("turkey feathers")
+        petals = 16
+        for k in range(petals):
+            a0 = 2 * math.pi * k / petals
+            a1 = 2 * math.pi * (k + 0.82) / petals
+            ring_a = [Vector((x + math.cos(a) * r, y, -0.05 + math.sin(a) * r)) for a, r, y in
+                      ((a0, 0.585, -8.45), (a1, 0.585, -8.45))]
+            ring_b = [Vector((x + math.cos(a) * r, y, -0.05 + math.sin(a) * r)) for a, r, y in
+                      ((a0, 0.53, -9.05), (a1, 0.53, -9.05))]
+            body.poly([ring_a[0], ring_a[1], ring_b[1], ring_b[0]], M["petal"])
+            body.poly([ring_b[0], ring_b[1], ring_a[1], ring_a[0]], M["petal"])
+        body.cylinder((x, -8.45, -0.05), (x, -8.90, -0.05), 0.50, 0.42, 20, M["dark"], cap0=False, cap1=True)
         # tail booms carrying fins and stabilators
         boom = [
             C.ring(-3.60, 0.10, 0.24, 0.30, 0.30, 8, xc=1.62 * side, p=3.0),
@@ -197,7 +223,39 @@ def build():
             C.lathe(body, (1.86 * side, y0 - 0.9, -0.84), (0, 1, 0), bomb, 8, [M["store"]] * (len(bomb) - 1))
     C.lathe(body, (0.0, -2.55, -1.16), (0, 1, 0), tank, 12, tank_m)
 
-    body.build("body")
+    # AIM-9 Sidewinders on the wing pylon rails, AIM-120 on the CFT corners
+    def missile(origin, length, radius, fins):
+        o = Vector(origin)
+        prof = [(0.0, 0.0), (radius * 0.8, 0.12), (radius, 0.35), (radius, length - 0.1), (radius * 0.7, length)]
+        mats_m = [M["seeker"], M["missile"], M["missile"], M["missile"]]
+        C.lathe(body, o, (0, -1, 0), prof, 12, mats_m)
+        for k in range(4):
+            a = math.pi / 4 + k * math.pi / 2
+            d = Vector((math.cos(a), 0, math.sin(a)))
+            for (y0, span) in ((0.55, fins[0]), (length - 0.55, fins[1])):
+                p0 = o + Vector((0, -y0, 0)) + d * radius
+                body.poly([p0, p0 + Vector((0, -0.35, 0)), p0 + Vector((0, -0.42, 0)) + d * span,
+                           p0 + Vector((0, -0.12, 0)) + d * span], M["missile"])
+                body.poly([p0 + Vector((0, -0.12, 0)) + d * span, p0 + Vector((0, -0.42, 0)) + d * span,
+                           p0 + Vector((0, -0.35, 0)), p0], M["missile"])
+
+    for side in (-1, 1):
+        missile((3.05 * side, 0.85, -0.78), 2.9, 0.065, (0.22, 0.24))
+        missile((3.75 * side, 0.85, -0.78), 2.9, 0.065, (0.22, 0.24))
+        missile((2.10 * side, 2.55, -0.62), 3.65, 0.09, (0.14, 0.22))
+
+    # tail markings: dark band across both fin tips
+    for side in (-1, 1):
+        st0, st1 = fin_station(2.75, side), fin_station(3.15, side)
+        for sgn in (1, -1):
+            q = [st0.point(0.02, sgn), st0.point(0.68, sgn), st1.point(0.68, sgn), st1.point(0.02, sgn)]
+            off = Vector((0.012 * sgn * side, 0, 0))
+            q = [p + off for p in q]
+            if sgn * side < 0:
+                q.reverse()
+            body.poly(q, M["marking"])
+
+    body.build("body", smooth=True, sharp_deg=38.0)
 
     # ================================================================ moving parts
     # ailerons + flaps
@@ -207,7 +265,7 @@ def build():
             frame = C.hinge_frame(sa, sb, HINGE_C, up_hint=Vector((0, 0, 1)))
             b = C.MeshBuilder()
             C.panel(b, [sa, sb], HINGE_C, 1.0, M["panel"])
-            b.build(f"{name}_{sfx}", frame)
+            b.build(f"{name}_{sfx}", frame, smooth=True)
 
     # rudders
     for side, sfx in ((-1, "l"), (1, "r")):
@@ -261,6 +319,7 @@ def build():
 
     path = C.export_glb("f15e.glb")
     print(f"[f15e] tris={C.count_tris()} -> {path}")
+    return path
 
 
 if __name__ == "__main__":

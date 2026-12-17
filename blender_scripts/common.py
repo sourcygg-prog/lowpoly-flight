@@ -21,14 +21,24 @@ import math
 import os
 from mathutils import Vector, Matrix
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-MODELS_DIR = os.path.join(ROOT, "public", "models")
+_here = globals().get("__file__")
+if _here and os.path.isfile(_here):
+    ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(_here)), ".."))
+    MODELS_DIR = os.path.join(ROOT, "public", "models")
+else:  # pasted into Blender's text editor
+    ROOT = os.path.expanduser("~")
+    MODELS_DIR = os.path.join(ROOT, "Documents", "LowPolyFlight_Models")
+if os.environ.get("LOWPOLY_MODELS_DIR"):
+    MODELS_DIR = os.environ["LOWPOLY_MODELS_DIR"]
 
 
 # --------------------------------------------------------------------------- scene
 def reset_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    for coll in (bpy.data.meshes, bpy.data.materials, bpy.data.objects):
+    if bpy.app.background:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+    # in the UI (script pasted into the text editor) only the scene content is cleared,
+    # so the open editors and the running script survive
+    for coll in (bpy.data.objects, bpy.data.meshes, bpy.data.materials):
         for block in list(coll):
             coll.remove(block)
 
@@ -204,8 +214,9 @@ class MeshBuilder:
         if cap1:
             self.face(r1i, mat_cap or mat)
 
-    def build(self, name, frame=None, recalc=True, color_attr=False):
-        """frame: Matrix (object world matrix). Vertices are given in world space."""
+    def build(self, name, frame=None, recalc=True, color_attr=False, smooth=False, sharp_deg=32.0):
+        """frame: Matrix (object world matrix). Vertices are given in world space.
+        smooth: smooth shading with edges sharper than sharp_deg kept hard (realistic look)."""
         me = bpy.data.meshes.new(name)
         inv = frame.inverted() if frame is not None else None
         verts = [tuple(inv @ v) if inv is not None else tuple(v) for v in self.verts]
@@ -214,7 +225,7 @@ class MeshBuilder:
             me.materials.append(m)
         for i, p in enumerate(me.polygons):
             p.material_index = self.face_mat[i]
-            p.use_smooth = False
+            p.use_smooth = smooth
         if color_attr:
             attr = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
             for i, p in enumerate(me.polygons):
@@ -229,6 +240,8 @@ class MeshBuilder:
             bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
             bm.to_mesh(me)
             bm.free()
+        if smooth and hasattr(me, "set_sharp_from_angle"):
+            me.set_sharp_from_angle(angle=math.radians(sharp_deg))
         me.update()
         obj = bpy.data.objects.new(name, me)
         bpy.context.scene.collection.objects.link(obj)

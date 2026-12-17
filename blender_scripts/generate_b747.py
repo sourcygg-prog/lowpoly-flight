@@ -1,17 +1,21 @@
 """
-Boeing 747-400 - procedural low-poly model.
+Boeing 747-300 (stretched upper deck, no winglets, JT9D) - procedural model, smooth shaded.
 
 Run:  blender -b -P blender_scripts/generate_b747.py
 Out:  public/models/b747.glb
 
 Blender frame: +Y nose, +X right wing, +Z up, origin = centre of mass.
-Approx. real dimensions: length 70.7 m, span 64.4 m (incl. winglets), height 19.4 m.
+Real dimensions: length 70.66 m, span 59.64 m, height 19.33 m.
+Livery: fictional (white, grey belly, dark green cheat line and tail with a gold band).
 """
 
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+except NameError:
+    pass
 
 import math  # noqa: E402
 from mathutils import Vector  # noqa: E402
@@ -22,12 +26,14 @@ GROUND_Z = -5.60  # wheel contact plane with gear extended
 
 def mats():
     return dict(
-        white=C.material("B747_White", "#E6E9EB", roughness=0.40, metallic=0.05),
-        belly=C.material("B747_Belly", "#B3B9BF", roughness=0.45, metallic=0.15),
-        navy=C.material("B747_Navy", "#2F4563", roughness=0.45, metallic=0.10),
+        white=C.material("B747_White", "#EEF0F1", roughness=0.35, metallic=0.05),
+        belly=C.material("B747_Belly", "#B8BEC4", roughness=0.40, metallic=0.20),
+        navy=C.material("B747_Navy", "#0E4A33", roughness=0.40, metallic=0.10),
+        gold=C.material("B747_Gold", "#C9A24A", roughness=0.35, metallic=0.40),
+        door=C.material("B747_Door", "#D3D7DA", roughness=0.40, metallic=0.05),
         wing=C.material("B747_Wing", "#A7ADB3", roughness=0.50, metallic=0.30),
         flap=C.material("B747_Flap", "#9CA3AA", roughness=0.50, metallic=0.30),
-        engine=C.material("B747_Engine", "#8D949B", roughness=0.32, metallic=0.70),
+        engine=C.material("B747_Engine", "#D9DCDF", roughness=0.30, metallic=0.25),
         lip=C.material("B747_Lip", "#CBD0D5", roughness=0.18, metallic=0.90),
         dark=C.material("B747_EngineDark", "#1B1D1F", roughness=0.80),
         exhaust=C.material("B747_Exhaust", "#4A4744", roughness=0.50, metallic=0.60),
@@ -45,7 +51,7 @@ def mats():
 # ------------------------------------------------------------------ wing geometry
 TAN_LE = math.tan(math.radians(40.0))
 DIHEDRAL = math.tan(math.radians(7.0))
-ROOT_X, KINK_X, TIP_X = 2.0, 21.5, 32.0
+ROOT_X, KINK_X, TIP_X = 2.0, 21.5, 29.82
 ROOT_LE_Y = 9.5
 
 
@@ -60,7 +66,7 @@ def wing_z(x):
 TAN_TE_IN = math.tan(math.radians(19.0))
 TE_ROOT = -7.0
 TE_KINK = TE_ROOT - (KINK_X - ROOT_X) * TAN_TE_IN
-TE_TIP = -19.67
+TE_TIP = -18.05
 
 
 def wing_te_y(x):
@@ -93,7 +99,7 @@ def build():
     deco = C.MeshBuilder()  # thin decals (windows, cheat line), explicit winding
 
     # ================================================================ fuselage
-    n = 16
+    n = 28
     R = 3.25
     spec = [  # y, zc, hw, ht, hb
         (32.60, -0.70, 0.95, 0.95, 0.85),
@@ -117,7 +123,6 @@ def build():
     rings = [C.ring(y, zc, hw, ht, hb, n) for (y, zc, hw, ht, hb) in spec]
     f_start = len(body.faces)
     body.loft([Vector((0, 33.25, -0.75))] + rings, M["white"])
-    # two-tone: grey belly below the cheat line
     belly_i = body._mi(M["belly"])
     for fi in range(f_start, len(body.faces)):
         zc = sum(body.verts[v].z for v in body.faces[fi]) / len(body.faces[fi])
@@ -126,35 +131,59 @@ def build():
         if zc < ring_z - 1.05:
             body.face_mat[fi] = belly_i
 
-    # side decals: k index of ring faces (face k spans vertex k..k+1, centred at k*22.5+22.5 deg)
+    def ht_at(y):
+        """upper half height of the fuselage section at station y (hump)."""
+        for (y0, _z0, _w0, h0, _b0), (y1, _z1, _w1, h1, _b1) in zip(spec, spec[1:]):
+            if y1 <= y <= y0:
+                f = (y0 - y) / (y0 - y1)
+                return h0 + (h1 - h0) * f
+        return R
+
+    def side_quad(y0, y1, z0, z1, mat, side, off=0.02):
+        pts = []
+        for (y, z) in ((y0, z0), (y1, z0), (y1, z1), (y0, z1)):
+            h = ht_at(y) if z > 0 else R
+            x = R * math.sqrt(max(0.0, 1.0 - (z / h) ** 2))
+            nrm = Vector((x / R ** 2, 0, z / h ** 2)).normalized()
+            p = Vector((x, y, z)) + nrm * off
+            pts.append(Vector((p.x * side, p.y, p.z)))
+        if side < 0:
+            pts.reverse()
+        deco.poly(pts, mat)
+
+    doors = [(23.4, 22.3), (13.2, 12.1), (1.6, 0.5), (-10.6, -11.7), (-21.2, -22.3)]
+    for side in (1, -1):
+        # main deck windows
+        y = 24.6
+        while y > -25.5:
+            if not any(b2 + 0.2 >= y >= a2 - 0.35 for (b2, a2) in doors):
+                side_quad(y, y - 0.26, 0.78, 1.18, M["glass"], side)
+            y -= 0.51
+        for (b2, a2) in doors:
+            side_quad(b2, a2, -0.35, 1.75, M["door"], side, 0.015)
+            side_quad(b2 - 0.3, a2 + 0.3, 1.0, 1.4, M["glass"], side, 0.024)
+        # stretched upper deck windows
+        y = 22.4
+        while y > 5.2:
+            side_quad(y, y - 0.24, 3.45, 3.78, M["glass"], side)
+            y -= 0.53
+        # dark green cheat line with gold pinstripe
+        side_quad(27.0, -27.0, -0.25, 0.35, M["navy"], side, 0.017)
+        side_quad(27.0, -27.0, -0.42, -0.32, M["gold"], side, 0.017)
+
+    # cockpit windscreen on the upper nose
     def face_quads(k, i0, i1):
         for i in range(i0, i1):
-            a, b = rings[i], rings[i + 1]
-            yield a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]
+            a2, b2 = rings[i], rings[i + 1]
+            yield a2[k], a2[(k + 1) % n], b2[(k + 1) % n], b2[k]
 
-    # vertex angles are 11.25 + 22.5 k; face k is centred at 22.5 (k + 1) degrees
-    k_side_r, k_side_l = n - 1, 7          # centred at 0 deg / 180 deg (mid height)
-    k_win_r, k_win_l = 0, 6                 # centred at 22.5 / 157.5 deg
-    for k in (k_side_r, k_side_l):
-        for A, B, Cc, D in face_quads(k, 4, 13):
-            s0, s1 = (0.18, 0.42) if k == k_side_r else (0.58, 0.82)
-            C.quad_overlay(deco, A, B, Cc, D, s0, s1, 0.0, 1.0, 0.025, M["navy"])
-    for k in (k_win_r, k_win_l):
-        for A, B, Cc, D in face_quads(k, 4, 12):
-            s0, s1 = (0.40, 0.64) if k == k_win_r else (0.36, 0.60)
-            C.quad_overlay(deco, A, B, Cc, D, s0, s1, 0.0, 1.0, 0.025, M["glass"])
-    # upper-deck windows (hump sides, face centred at ~45 / 135 deg)
-    for k in (1, 5):
-        for A, B, Cc, D in face_quads(k, 4, 6):
-            C.quad_overlay(deco, A, B, Cc, D, 0.30, 0.55, 0.0, 1.0, 0.025, M["glass"])
-    # cockpit windscreen: front slope between stations 29.6 and 27.4 (index 2 -> 3)
-    for k in (2, 3, 4):
+    for k in range(3, 10):
         for A, B, Cc, D in face_quads(k, 2, 3):
-            C.quad_overlay(deco, A, B, Cc, D, 0.05, 0.95, 0.35, 0.72, 0.03, M["glass"])
+            C.quad_overlay(deco, A, B, Cc, D, 0.0, 1.0, 0.30, 0.78, 0.03, M["glass"])
 
     # ================================================================ wings
     flap_x = (3.4, 21.3)
-    ail_x = (22.5, 30.5)
+    ail_x = (22.5, 28.6)
     HC = 0.72
     for left in (False, True):
         sx = -1 if left else 1
@@ -162,16 +191,6 @@ def build():
         C.panel(body, [root, kink, tip], 0.0, HC, M["wing"])
         for xa, xb in ((ROOT_X, flap_x[0]), (flap_x[1], KINK_X), (KINK_X, ail_x[0]), (ail_x[1], TIP_X)):
             C.panel(body, [mirror(wing_station(xa), left), mirror(wing_station(xb), left)], HC, 1.0, M["wing"])
-
-        # winglet (canted 25 deg outboard)
-        cant = math.radians(25.0)
-        span = Vector((sx * math.sin(cant), 0, math.cos(cant)))
-        tdir = Vector((sx * math.cos(cant), 0, -math.sin(cant)))
-        wl_root = C.Station((sx * (TIP_X - 0.1), wing_le_y(TIP_X) - 0.25, wing_z(TIP_X) + 0.05),
-                            (0, -3.5, 0), tdir, 0.13)
-        wl_tip_le = wl_root.le + span * 1.95 + Vector((0, -2.6, 0))
-        wl_tip = C.Station(wl_tip_le, (0, -1.25, 0), tdir, 0.05)
-        C.panel(body, [wl_root, wl_tip], 0.0, 1.0, M["navy"])
 
         # flap-track fairings (canoes)
         for fx in (8.0, 15.0, 25.0):
@@ -206,7 +225,7 @@ def build():
         prof = [(r, -d) for (r, d) in prof]  # offsets measured backwards along -Y
         segs = [M["dark"], M["dark"], M["lip"], M["engine"], M["engine"], M["engine"], M["engine"],
                 M["dark"], M["exhaust"], M["exhaust"]]
-        C.lathe(body, o, Vector((0, -1, 0)), prof, 16, segs)
+        C.lathe(body, o, Vector((0, -1, 0)), prof, 28, segs)
         # pylon
         top_z = wing_z(ax) - wing_station(ax).t * 0.4
         pyl_b = [Vector((x + dx, y, zc + 1.15)) for dx, y in
@@ -227,6 +246,13 @@ def build():
     for za, zb in ((2.6, rud_z[0]), (rud_z[1], 13.8)):
         C.panel(body, [fin_station(za), fin_station(zb)], 0.70, 1.0, fin_mats)
     body.box((0, -37.8, 2.25), (0.16, 0.3, 0.16), M["nav_w"])
+    for side in (1, -1):
+        st0, st1 = fin_station(5.6), fin_station(8.4)
+        q = [st0.point(0.0, side), st0.point(0.70, side), st1.point(0.70, side), st1.point(0.0, side)]
+        q = [p + Vector((0.025 * side, 0, 0)) for p in q]
+        if side < 0:
+            q.reverse()
+        deco.poly(q, M["gold"])
 
     def stab_station(x, left):
         root = C.Station((1.0, -27.2, 1.30), (0, -9.8, 0), Vector((-DIHEDRAL, 0, 1)).normalized(), 0.45)
@@ -242,7 +268,7 @@ def build():
         for xa, xb in ((1.0, elev_x[0]), (elev_x[1], 11.0)):
             C.panel(body, [stab_station(xa, left), stab_station(xb, left)], EHC, 1.0, M["white"])
 
-    body.build("body")
+    body.build("body", smooth=True, sharp_deg=34.0)
     deco.build("body_decals", recalc=False)
 
     # ================================================================ moving surfaces
@@ -253,7 +279,7 @@ def build():
             frame = C.hinge_frame(sa, sb, HC, up_hint=up)
             b = C.MeshBuilder()
             C.panel(b, [sa, sb], HC, 1.0, mat)
-            b.build(f"{name}_{sfx}", frame)
+            b.build(f"{name}_{sfx}", frame, smooth=True)
         sa, sb = stab_station(elev_x[0], left), stab_station(elev_x[1], left)
         frame = C.hinge_frame(sa, sb, EHC, up_hint=Vector((0, 0, 1)))
         b = C.MeshBuilder()
@@ -325,6 +351,7 @@ def build():
 
     path = C.export_glb("b747.glb")
     print(f"[b747] tris={C.count_tris()} -> {path}")
+    return path
 
 
 if __name__ == "__main__":

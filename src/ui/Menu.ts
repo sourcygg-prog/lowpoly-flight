@@ -12,6 +12,7 @@ export interface MenuHandlers {
   airport(id: string): void;
   sensitivity(v: number): void;
   invertPitch(v: boolean): void;
+  photos(v: boolean): void;
   quality(q: Quality): void;
   volume(v: number): void;
   home(): void;
@@ -166,6 +167,8 @@ export class Menu {
     el('div', 'label', secD, 'GRAPHICS');
     this.segmented(secD, [['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']], s.quality,
       (q) => this.h.quality(q as Quality));
+    el('div', 'label', secD, 'AERIAL PHOTOS');
+    this.segmented(secD, [['on', 'ON'], ['off', 'OFF']], s.photos ? 'on' : 'off', (v) => this.h.photos(v === 'on'));
 
     // volume
     const secE = el('div', 'section', b);

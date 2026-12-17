@@ -234,12 +234,13 @@ export class World implements GroundProvider {
         std.flatShading = true;
         if (name === 'Pavement') {
           std.polygonOffset = true;
-          std.polygonOffsetFactor = -2;
-          std.polygonOffsetUnits = -2;
+          // above the aerial photo layer (Satellite.ts uses -2 / -6)
+          std.polygonOffsetFactor = -4;
+          std.polygonOffsetUnits = -10;
         } else if (name === 'Marking') {
           std.polygonOffset = true;
-          std.polygonOffsetFactor = -4;
-          std.polygonOffsetUnits = -4;
+          std.polygonOffsetFactor = -6;
+          std.polygonOffsetUnits = -14;
         }
         std.needsUpdate = true;
       }

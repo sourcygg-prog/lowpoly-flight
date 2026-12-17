@@ -37,6 +37,9 @@ export const CITY_QUALITY: Record<'low' | 'medium' | 'high', CityQuality> = {
 };
 
 const KIND_TALL = 7;
+
+/** facade window style per building kind: 0 none, 1 punched windows, 2 glass bands, 3 high strip (halls) */
+const WINDOW_STYLE = [1, 1, 1, 3, 2, 1, 0, 2, 0];
 const KIND_HOUSE = 1;
 
 // muted palettes (sRGB hex): [walls, roofs]
@@ -227,7 +230,7 @@ export class City {
       }
     }
 
-    this.material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    this.material = facadeMaterial();
     this.material.name = 'City';
     this.group.name = 'City';
   }
@@ -399,6 +402,23 @@ export class City {
       const wall = pal[0][hash % pal[0].length];
       const roof = pal[1][(hash >>> 8) % pal[1].length];
       const gable = (fl & 32) !== 0 && fx.length === 4 && bl.level < 2;
+      out.win = WINDOW_STYLE[Math.min(kind, WINDOW_STYLE.length - 1)];
+      const y0 = this.base[b];
+      const y1 = this.base[b] + 0.6 + h;
+      // landmark shapes: the Tetraeder in Bottrop (3-corner footprint, tall) and gas holders /
+      // big round tanks such as the Gasometer Oberhausen (round footprint, very tall)
+      if (n === 3 && h > 30 && bl.level < 2) {
+        out.win = 0;
+        out.tetrahedron(fx, fz, y0, y1);
+        continue;
+      }
+      // (the Gasometer comes from an OSM node with a default 17.5 m footprint: widen it to
+      // the real proportions, diameter about 0.58 x height)
+      if (n === 8 && kind === 0 && h > 100) {
+        out.win = 0;
+        out.gasHolder(fx, fz, y0, y1, h * 0.29);
+        continue;
+      }
       out.building(fx, fz, this.base[b], this.base[b] + 0.6 + h, wall, roof, gable, kind === KIND_HOUSE);
     }
   }
@@ -542,18 +562,89 @@ export class City {
   }
 }
 
+/**
+ * Building material: vertex colours plus procedural windows drawn in the fragment shader
+ * (no textures, no extra geometry). Windows follow the wall direction (from screen-space
+ * derivatives) and floors are counted from the building's base height (attribute aWin.y).
+ * They fade out with distance and wherever they would alias.
+ */
+function facadeMaterial(): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aWin;\nvarying vec2 vWin;\nvarying vec3 vRel;\nvarying vec2 vLoc;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWin = aWin.xy;\nvec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRel = wp - cameraPosition;\nvLoc = wp.xz - aWin.zw;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec2 vWin;
+varying vec3 vRel;
+varying vec2 vLoc;
+float band(float x, float a, float b) {
+  float w = fwidth(x) * 0.8 + 1e-4;
+  return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x);
+}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  vec3 fn = normalize(cross(dFdx(vRel), dFdy(vRel)));
+  float style = floor(vWin.x + 0.5);
+  if (style > 0.5 && abs(fn.y) < 0.35) {
+    float h = vRel.y + cameraPosition.y - vWin.y;
+    vec2 t = normalize(vec2(-fn.z, fn.x) + 1e-5);
+    // position relative to the building's first corner keeps the numbers small and precise
+    float u = dot(vLoc, t);
+    float floorH = style > 1.5 ? 3.7 : 3.0;
+    float bayW = style > 2.5 ? 7.0 : (style > 1.5 ? 1.8 : 3.1);
+    float fy = h / floorH;
+    float fu = u / bayW;
+    float px = max(fwidth(fy), fwidth(fu));
+    float fade = (1.0 - smoothstep(0.18, 0.45, px)) * (1.0 - smoothstep(900.0, 1600.0, length(vRel)));
+    float wy = fract(fy);
+    float wu = fract(fu);
+    float win;
+    if (style > 2.5) {
+      // industrial hall: one strip of skylight windows high on the wall
+      win = band(h, 4.2, 5.4) * band(wu, 0.08, 0.92);
+    } else if (style > 1.5) {
+      // office: continuous glass bands with thin mullions
+      win = band(wy, 0.22, 0.88) * band(wu, 0.05, 0.95) * step(1.0, fy);
+      win = max(win, band(h, 0.6, 3.2) * band(wu, 0.04, 0.96) * 0.85);
+    } else {
+      // punched windows, ground floor slightly lower
+      win = band(wy, 0.3, 0.78) * band(wu, 0.25, 0.75) * step(0.25, fy);
+    }
+    float cell = floor(fy) * 17.0 + floor(fu) * 3.0;
+    float lit = fract(sin(cell + vWin.y * 0.37) * 43758.5);
+    vec3 glass = mix(vec3(0.045, 0.055, 0.07), vec3(0.16, 0.19, 0.22), lit * 0.6 + 0.2 * step(1.5, style));
+    // darker sill/ledge line between floors gives the wall some structure
+    float ledge = band(wy, 0.0, 0.05) * step(1.0, fy) * step(style, 2.5) * 0.25;
+    diffuseColor.rgb = mix(diffuseColor.rgb, glass, clamp(win, 0.0, 1.0) * fade);
+    diffuseColor.rgb *= 1.0 - ledge * fade;
+  }
+}`);
+  };
+  m.customProgramCacheKey = () => 'city-facade-v1';
+  return m;
+}
+
 /** Accumulates indexed, vertex-coloured building geometry. */
 class GeoWriter {
   private pos: number[] = [];
   private col: number[] = [];
+  private wattr: number[] = [];
   private idx: number[] = [];
+  /** window style for walls of the next building() call */
+  win = 0;
+  private base = 0;
+  private ox = 0;
+  private oz = 0;
 
   get vertexCount(): number {
     return this.pos.length / 3;
   }
 
-  private vert(x: number, y: number, z: number, c: readonly number[], k: number): number {
+  private vert(x: number, y: number, z: number, c: readonly number[], k: number, w = 0): number {
     this.pos.push(x, y, z);
+    this.wattr.push(w, this.base, this.ox, this.oz);
     this.col.push(Math.round(c[0] * k * 255), Math.round(c[1] * k * 255), Math.round(c[2] * k * 255), 255);
     return this.pos.length / 3 - 1;
   }
@@ -565,10 +656,13 @@ class GeoWriter {
   building(fx: number[], fz: number[], y0: number, y1: number, wall: readonly number[], roof: readonly number[],
     gable: boolean, house: boolean): void {
     const n = fx.length;
+    this.base = y0;
+    this.ox = fx[0];
+    this.oz = fz[0];
     const bot = this.pos.length / 3;
-    for (let i = 0; i < n; i += 1) this.vert(fx[i], y0, fz[i], wall, 0.7);
+    for (let i = 0; i < n; i += 1) this.vert(fx[i], y0, fz[i], wall, 0.7, this.win);
     const top = this.pos.length / 3;
-    for (let i = 0; i < n; i += 1) this.vert(fx[i], y1, fz[i], wall, 1);
+    for (let i = 0; i < n; i += 1) this.vert(fx[i], y1, fz[i], wall, 1, this.win);
     for (let i = 0; i < n; i += 1) {
       const j = (i + 1) % n;
       this.idx.push(bot + i, bot + j, top + j, bot + i, top + j, top + i);
@@ -595,6 +689,71 @@ class GeoWriter {
     }
   }
 
+  /** Steel-grey tetrahedron frame look: three faces up to an apex over the centroid. */
+  tetrahedron(fx: number[], fz: number[], y0: number, y1: number): void {
+    const cx = (fx[0] + fx[1] + fx[2]) / 3;
+    const cz = (fz[0] + fz[1] + fz[2]) / 3;
+    const steel = linear(0x8f969b);
+    const shade = [0.95, 0.8, 0.65];
+    this.base = y0;
+    for (let i = 0; i < 3; i += 1) {
+      const j = (i + 1) % 3;
+      const a = this.vert(fx[i], y0, fz[i], steel, shade[i]);
+      const b2 = this.vert(fx[j], y0, fz[j], steel, shade[i]);
+      const c = this.vert(cx, y1, cz, steel, shade[i] * 1.05);
+      this.idx.push(a, b2, c);
+    }
+  }
+
+  /** Round gas holder: 32-sided ribbed cylinder with dark gallery bands and a flat cap. */
+  gasHolder(fx: number[], fz: number[], y0: number, y1: number, minRadius = 0): void {
+    let cx = 0;
+    let cz = 0;
+    for (let i = 0; i < fx.length; i += 1) {
+      cx += fx[i];
+      cz += fz[i];
+    }
+    cx /= fx.length;
+    cz /= fx.length;
+    let r = 0;
+    for (let i = 0; i < fx.length; i += 1) r += Math.hypot(fx[i] - cx, fz[i] - cz);
+    r = Math.max((r / fx.length) * 1.02, minRadius);
+    const N = 32;
+    const wall = linear(0x6f7478);
+    const band = linear(0x3e4245);
+    const roof = linear(0x55595c);
+    this.base = y0;
+    const levels: number[] = [y0];
+    for (let y = y0 + 18; y < y1 - 6; y += 18) levels.push(y, y + 1.6);
+    levels.push(y1);
+    for (let l = 0; l + 1 < levels.length; l += 1) {
+      const ya = levels[l];
+      const yb = levels[l + 1];
+      const isBand = l % 2 === 1;
+      const ring = this.pos.length / 3;
+      for (let k = 0; k <= N; k += 1) {
+        const a = (k / N) * Math.PI * 2;
+        // clockwise in three.js x/z so the walls face outward like the other buildings
+        const x = cx + Math.cos(a) * r;
+        const z = cz - Math.sin(a) * r;
+        const rib = k % 2 === 0 ? 1 : 0.9;
+        this.vert(x, ya, z, isBand ? band : wall, rib * (isBand ? 1 : 0.92));
+        this.vert(x, yb, z, isBand ? band : wall, rib);
+      }
+      for (let k = 0; k < N; k += 1) {
+        const p0 = ring + k * 2;
+        this.idx.push(p0, p0 + 2, p0 + 3, p0, p0 + 3, p0 + 1);
+      }
+    }
+    const c = this.vert(cx, y1 + r * 0.12, cz, roof, 1);
+    const ring = this.pos.length / 3;
+    for (let k = 0; k <= N; k += 1) {
+      const a = (k / N) * Math.PI * 2;
+      this.vert(cx + Math.cos(a) * r, y1, cz - Math.sin(a) * r, roof, 0.9);
+    }
+    for (let k = 0; k < N; k += 1) this.idx.push(c, ring + k, ring + k + 1);
+  }
+
   private gableRoof(fx: number[], fz: number[], y1: number, wall: readonly number[], roof: readonly number[], house: boolean): void {
     const l0 = Math.hypot(fx[1] - fx[0], fz[1] - fz[0]);
     const l1 = Math.hypot(fx[2] - fx[1], fz[2] - fz[1]);
@@ -610,12 +769,12 @@ class GeoWriter {
     const yr = y1 + rh;
     // gable ends (wall colour)
     const g1 = this.pos.length / 3;
-    this.vert(fx[c[1]], y1, fz[c[1]], wall, 1);
-    this.vert(fx[c[2]], y1, fz[c[2]], wall, 1);
-    this.vert(m12x, yr, m12z, wall, 1);
-    this.vert(fx[c[3]], y1, fz[c[3]], wall, 1);
-    this.vert(fx[c[0]], y1, fz[c[0]], wall, 1);
-    this.vert(m30x, yr, m30z, wall, 1);
+    this.vert(fx[c[1]], y1, fz[c[1]], wall, 1, this.win);
+    this.vert(fx[c[2]], y1, fz[c[2]], wall, 1, this.win);
+    this.vert(m12x, yr, m12z, wall, 1, this.win);
+    this.vert(fx[c[3]], y1, fz[c[3]], wall, 1, this.win);
+    this.vert(fx[c[0]], y1, fz[c[0]], wall, 1, this.win);
+    this.vert(m30x, yr, m30z, wall, 1, this.win);
     this.idx.push(g1, g1 + 1, g1 + 2, g1 + 3, g1 + 4, g1 + 5);
     // roof slopes
     const r = this.pos.length / 3;
@@ -634,6 +793,7 @@ class GeoWriter {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Uint8BufferAttribute(this.col, 4, true));
+    g.setAttribute('aWin', new THREE.Float32BufferAttribute(this.wattr, 4));
     const nv = this.pos.length / 3;
     g.setIndex(nv > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
     g.computeBoundingSphere();

@@ -108,7 +108,8 @@ export class AircraftModel {
         } else if (std.name.startsWith('Nav_')) {
           rep = new THREE.MeshBasicMaterial({ color: std.emissive.clone() });
         } else {
-          std.flatShading = true;
+          // the Blender export carries smooth normals with hard edges where they belong
+          std.flatShading = false;
           if (envMap) {
             std.envMap = envMap;
             std.envMapIntensity = 0.55 + std.metalness * 0.6;

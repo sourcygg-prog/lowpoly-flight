@@ -36,6 +36,7 @@ async function copy(text: string, btn: HTMLButtonElement): Promise<void> {
 }
 
 export interface HomeHandlers {
+  career(): void;
   singleplayer(): void;
   multiplayer(): void;
   settings(): void;
@@ -57,6 +58,8 @@ export class HomeScreen {
       this.h.singleplayer();
     } else if (e.code === 'KeyM') {
       this.h.multiplayer();
+    } else if (e.code === 'KeyC') {
+      this.h.career();
     }
   };
 
@@ -64,23 +67,25 @@ export class HomeScreen {
     this.h = h;
     this.root = el('div', 'scrim home hidden', parent);
     isolate(this.root);
-    const dlg = el('div', 'dialog', this.root);
-    dlg.style.width = 'min(480px, 100%)';
+    const dlg = el('div', 'dialog home-dlg', this.root);
     const head = el('header', '', dlg);
     el('span', 'title', head, 'LOW-POLY FLIGHT');
     el('span', 'label', head, 'GELSENKIRCHEN · RUHR');
     const body = el('div', 'body', dlg);
 
-    const modes = el('div', 'home-modes', body);
-    const sp = button(modes, 'home-btn primary', '', () => h.singleplayer());
-    el('span', '', sp, 'SINGLEPLAYER');
-    el('span', 'v', sp, 'FREE FLIGHT · ENTER');
-    const mp = button(modes, 'home-btn', '', () => h.multiplayer());
-    el('span', '', mp, 'MULTIPLAYER');
-    el('span', 'v', mp, 'PRIVATE SERVERS · FRIENDS · M');
+    const modes = el('div', 'home-cards', body);
+    const card = (cls: string, title: string, sub: string, key: string, fn: () => void) => {
+      const b = button(modes, `home-card ${cls}`, '', fn);
+      el('span', 'kicker', b, key);
+      el('span', 'ct', b, title);
+      el('span', 'cs', b, sub);
+    };
+    card('c-career', 'CAREER', 'Fly cargo, passenger and special jobs. Earn money, rank up, unlock aircraft.', 'C', () => h.career());
+    card('c-free', 'FREE FLIGHT', 'Any aircraft, any airport. No rules, just the Ruhr from above.', 'ENTER', () => h.singleplayer());
+    card('c-multi', 'MULTIPLAYER', 'Private servers with friends, live chat and mid-air collisions.', 'M', () => h.multiplayer());
 
     const sec = el('div', 'section', body);
-    el('div', 'label', sec, 'AIRCRAFT');
+    el('div', 'label', sec, 'AIRCRAFT FOR FREE FLIGHT');
     this.seg = el('div', 'seg', sec);
     this.credit = el('p', 'credit', body, '');
 

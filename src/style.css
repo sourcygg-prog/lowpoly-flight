@@ -1236,3 +1236,447 @@ body {
     height: 210px;
   }
 }
+
+/* ------------------------------------------------------------------ game overlay (compass, objectives, marker) */
+.gui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gui-compass {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--s4));
+  left: calc(var(--safe-l) + var(--s4));
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.gui-compass canvas {
+  width: 150px;
+  height: 150px;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.35));
+}
+
+.gui-target {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.gui-target .name {
+  font: 600 12px/1.2 var(--sans);
+  letter-spacing: 0.06em;
+  color: #4fd1ff;
+  max-width: 180px;
+}
+
+.gui-target .dist {
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff;
+}
+
+/* the old NAV box moves under the compass */
+.hud-nav {
+  top: calc(var(--safe-t) + var(--s4) + 162px);
+  width: 210px;
+  padding: var(--s2) var(--s3);
+  gap: 6px;
+}
+
+.gui-obj {
+  position: absolute;
+  top: calc(var(--safe-t) + var(--s4) + 52px);
+  right: calc(var(--safe-r) + var(--s4));
+  width: 300px;
+  padding: var(--s3) var(--s4);
+  background: linear-gradient(180deg, rgba(14, 20, 28, 0.86), rgba(14, 20, 28, 0.72));
+  border-left: 3px solid #4fd1ff;
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.gui-obj .title {
+  font: 700 13px/1.25 var(--sans);
+  letter-spacing: 0.06em;
+  color: #fff;
+  margin-bottom: var(--s2);
+}
+
+.gui-obj .list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gui-obj .item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  font: 500 13px/1.3 var(--sans);
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.gui-obj .item .box {
+  flex: 0 0 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 13px;
+  text-align: center;
+}
+
+.gui-obj .item.active {
+  color: #fff;
+}
+
+.gui-obj .item.active .box {
+  border-color: #4fd1ff;
+  box-shadow: 0 0 0 2px rgba(79, 209, 255, 0.25);
+}
+
+.gui-obj .item.done {
+  color: var(--green);
+}
+
+.gui-obj .item.done .text {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.gui-obj .item.failed {
+  color: var(--red);
+}
+
+.gui-obj .foot {
+  margin-top: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--label);
+}
+
+.gui-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: -10px 0 0 -60px;
+  width: 120px;
+  will-change: transform;
+}
+
+.gui-marker .diamond {
+  width: 16px;
+  height: 16px;
+  transform: rotate(45deg);
+  border: 2px solid #4fd1ff;
+  background: rgba(79, 209, 255, 0.25);
+  box-shadow: 0 0 10px rgba(79, 209, 255, 0.6);
+}
+
+.gui-marker .txt {
+  margin-top: 6px;
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.gui-marker .lbl {
+  font: 600 11px/1.2 var(--sans);
+  letter-spacing: 0.05em;
+  color: #fff;
+}
+
+.gui-marker .num {
+  font-size: 12px;
+  color: #4fd1ff;
+}
+
+.gui-marker.edge .txt {
+  opacity: 0.85;
+}
+
+.gui-marker.edge .diamond {
+  background: #4fd1ff;
+}
+
+/* ------------------------------------------------------------------ home cards */
+.dialog.home-dlg {
+  width: min(760px, 100%);
+}
+
+.home-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--s3);
+}
+
+.btn.home-card {
+  height: auto;
+  min-height: 168px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: var(--s4);
+  text-align: left;
+  white-space: normal;
+  border-radius: 8px;
+  position: relative;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+}
+
+.btn.home-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.btn.home-card.c-career::before {
+  background: linear-gradient(160deg, #1f6f8b 0%, #0e2a3a 70%);
+}
+
+.btn.home-card.c-free::before {
+  background: linear-gradient(160deg, #3b7a3a 0%, #13261a 70%);
+}
+
+.btn.home-card.c-multi::before {
+  background: linear-gradient(160deg, #6b4ba0 0%, #1d1530 70%);
+}
+
+.btn.home-card > span {
+  position: relative;
+}
+
+.btn.home-card .kicker {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s3);
+  font: 600 10px/1 var(--mono);
+  padding: 3px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.btn.home-card .ct {
+  font: 800 18px/1 var(--sans);
+  letter-spacing: 0.08em;
+  color: #fff;
+}
+
+.btn.home-card .cs {
+  font: 500 12px/1.35 var(--sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+@media (max-width: 640px) {
+  .home-cards {
+    grid-template-columns: 1fr;
+  }
+  .btn.home-card {
+    min-height: 96px;
+  }
+}
+
+/* ------------------------------------------------------------------ career */
+.dialog.career-dlg {
+  width: min(920px, 100%);
+}
+
+.dialog footer .acts {
+  display: flex;
+  gap: var(--s2);
+}
+
+.career-prof {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.career-prof .row {
+  display: flex;
+  gap: var(--s5);
+}
+
+.career-prof .big {
+  font: 700 20px/1.2 var(--sans);
+  letter-spacing: 0.04em;
+  margin-top: 4px;
+}
+
+.career-prof .big.num {
+  font-family: var(--mono);
+}
+
+.xpbar {
+  height: 6px;
+  background: var(--surface-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.xpbar .fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4fd1ff, #22c55e);
+}
+
+.career-cols {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: var(--s4);
+  min-height: 0;
+}
+
+@media (max-width: 720px) {
+  .career-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+.career-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.career-list .job {
+  appearance: none;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.career-list .job.sel {
+  border-color: #4fd1ff;
+  box-shadow: inset 3px 0 0 #4fd1ff;
+}
+
+.career-list .job.locked {
+  opacity: 0.5;
+}
+
+.career-list .job .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.career-list .job .pay {
+  font-weight: 700;
+  color: var(--green);
+}
+
+.career-list .job .jt,
+.career-detail .dt {
+  font: 600 14px/1.3 var(--sans);
+}
+
+.career-detail .dt {
+  font-size: 17px;
+  margin: 6px 0;
+}
+
+.kind {
+  display: inline-block;
+  font: 700 10px/1 var(--sans);
+  letter-spacing: 0.1em;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  width: fit-content;
+}
+
+.kind.k-cargo,
+.kind.k-heavy {
+  background: #8a5a12;
+}
+.kind.k-passenger {
+  background: #1f6f8b;
+}
+.kind.k-ferry {
+  background: #4b5563;
+}
+.kind.k-recon,
+.kind.k-lowpass {
+  background: #7f1d1d;
+}
+
+.career-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  align-self: start;
+}
+
+.career-detail .brief {
+  margin: 0;
+  font: 400 13px/1.45 var(--sans);
+  color: rgba(232, 236, 239, 0.85);
+}
+
+.career-detail .hint {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.career-detail .btn.primary {
+  height: 44px;
+  margin-top: var(--s2);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px var(--s4);
+  align-items: baseline;
+}
+
+.dialog.result-dlg {
+  width: min(460px, 100%);
+}
+
+.result-total {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.result-total.neg {
+  color: var(--red);
+}
+
+.result-promo {
+  font: 800 15px/1 var(--sans);
+  letter-spacing: 0.12em;
+  color: #4fd1ff;
+}

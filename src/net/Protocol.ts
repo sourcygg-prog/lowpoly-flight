@@ -6,8 +6,8 @@
 
 export const PROTO = 2;
 export const MAX_PLAYERS = 8;
-export type AcId = 'f15e' | 'b747';
-const AC: readonly string[] = ['f15e', 'b747'];
+export type AcId = 'f15e' | 'a320' | 'b747';
+const AC: readonly string[] = ['f15e', 'a320', 'b747'];
 
 /** Peer-id prefixes on the signalling server */
 export const PEER_PREFIX = 'lpf1-p-';

@@ -6,6 +6,8 @@ import { Atmosphere, QUALITY, type Quality } from './Atmosphere';
 import { AudioEngine } from './Audio';
 import { CameraRig } from './CameraRig';
 import { Clouds } from './Clouds';
+import { SATELLITE_PRESETS, SatelliteLayer } from './Satellite';
+import { TREE_QUALITY, Trees } from './Trees';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
 import { Wreckage, type WreckBody } from './Wreckage';
@@ -27,6 +29,9 @@ import { Hud, type HudState } from '../ui/Hud';
 import { TouchControls } from '../ui/TouchControls';
 import { Menu } from '../ui/Menu';
 import { CrashDialog, LoadingScreen, ReplayOverlay, StartDialog } from '../ui/Overlays';
+import { FlightUi, type UiTarget } from '../ui/GameUi';
+import { CareerBoard, ResultDialog } from '../ui/CareerScreens';
+import { Career, Mission, RANKS, fmtTime, type Job } from './Career';
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const RAD = 180 / Math.PI;
@@ -58,10 +63,18 @@ export class Game {
   private model!: AircraftModel;
   private physics!: FlightPhysics;
   private hud!: Hud;
+  private flightUi!: FlightUi;
+  private career: Career | null = null;
+  private board: CareerBoard | null = null;
+  private resultDlg: ResultDialog | null = null;
+  private mission: Mission | null = null;
+  private missionEndT = 0;
   private touch!: TouchControls;
   private menu!: Menu;
   private crashDlg!: CrashDialog;
   private clouds: Clouds | null = null;
+  private sat: SatelliteLayer | null = null;
+  private trees: Trees | null = null;
 
   private paused = true;
   private started = false;
@@ -128,6 +141,17 @@ export class Game {
       this.envMap = this.atmosphere.buildEnvironment(this.renderer);
       this.world = await World.load(this.loader, BASE, (f) => loading.progress(f * 0.85));
       this.scene.add(this.world.root);
+      this.sat = new SatelliteLayer(this.world.terrain, SATELLITE_PRESETS[this.settings.quality] ?? SATELLITE_PRESETS.medium);
+      this.sat.enabled = this.settings.photos;
+      this.scene.add(this.sat.root);
+      const trees = new Trees(this.world.terrain, TREE_QUALITY[this.settings.quality] ?? TREE_QUALITY.medium);
+      try {
+        await trees.load(BASE);
+        this.trees = trees;
+        this.scene.add(trees.root);
+      } catch (e) {
+        console.warn('trees disabled:', e);
+      }
       this.scene.add(this.fx.group);
       this.wreck = new Wreckage(this.world, {
         impact: (p, vel, speed, body, surface) => this.onWreckImpact(p, vel, speed, body, surface),
@@ -180,6 +204,8 @@ export class Game {
   // ------------------------------------------------------------------ setup
   private buildUi(): void {
     this.hud = new Hud(this.ui);
+    this.flightUi = new FlightUi(this.ui);
+    this.flightUi.setVisible(false);
     this.hud.onNavTap = () => this.onAction('nav');
     this.touch = new TouchControls(this.ui);
     this.touch.onThrottle = (v) => {
@@ -195,7 +221,7 @@ export class Game {
       if (a === 'settings') this.openMenu();
       else this.onAction(a);
     };
-    this.crashDlg = new CrashDialog(this.ui, () => this.spawn(this.settings.airportId));
+    this.crashDlg = new CrashDialog(this.ui, () => this.respawn());
     this.replayUi = new ReplayOverlay(this.ui);
     this.remote = new RemotePlayers(this.scene, this.ui, {
       makeModel: (ac) => this.makeRemoteModel(ac),
@@ -208,6 +234,7 @@ export class Game {
       restore: (model) => this.restoreModel(model),
     });
     this.home = new HomeScreen(this.ui, {
+      career: () => this.openCareer(),
       singleplayer: () => this.startSingleplayer(),
       multiplayer: () => this.openMultiplayer(),
       settings: () => {
@@ -226,7 +253,7 @@ export class Game {
     this.menu = new Menu(this.ui, {
       resume: () => this.closeMenu(),
       reset: () => {
-        this.spawn(this.settings.airportId);
+        this.respawn();
         this.closeMenu();
       },
       aircraft: (id) => this.chooseAircraft(id),
@@ -252,6 +279,11 @@ export class Game {
       sensitivity: (v) => {
         this.settings.sensitivity = v;
         this.input.sensitivity = v;
+        saveSettings(this.settings);
+      },
+      photos: (v) => {
+        this.settings.photos = v;
+        if (this.sat) this.sat.enabled = v;
         saveSettings(this.settings);
       },
       invertPitch: (v) => {
@@ -287,6 +319,9 @@ export class Game {
     this.world.city.setQuality(CITY_QUALITY[this.settings.quality] ?? CITY_QUALITY.medium);
     this.fx.density = this.settings.quality === 'low' ? 0.5 : 1;
     this.world.setAnisotropy(Math.min(this.renderer.capabilities.getMaxAnisotropy(), this.settings.quality === 'low' ? 4 : 16));
+    this.sat?.setOptions(SATELLITE_PRESETS[this.settings.quality] ?? SATELLITE_PRESETS.medium);
+    this.trees?.setQuality(TREE_QUALITY[this.settings.quality] ?? TREE_QUALITY.medium);
+    this.sat?.setAnisotropy(Math.min(this.renderer.capabilities.getMaxAnisotropy(), this.settings.quality === 'low' ? 2 : 8));
     if (!this.clouds || this.clouds.mesh.userData.count !== q.clouds) {
       this.clouds?.dispose();
       this.clouds = new Clouds(q.clouds, this.world.terrain.meta.size * 0.55, this.atmosphere.sunDir);
@@ -348,7 +383,7 @@ export class Game {
     pos.y = this.world.terrain.height(pos.x, pos.z) + 460 + slot * 25;
     const heading = Math.atan2(dir.x, -dir.z);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -heading);
-    const fast = cfg.id === 'f15e';
+    const fast = cfg.kind === 'fighter';
     this.physics.resetAir(pos, q, fast ? 160 : 125, fast ? 0.55 : 0.62);
     this.input.throttle = fast ? 0.55 : 0.62;
   }
@@ -385,6 +420,7 @@ export class Game {
     this.crashShown = false;
     this.hud.setAfterburnerCell(this.physics.cfg.afterburnerThrust > 0);
     this.hud.setVisible(this.started);
+    this.flightUi?.setVisible(this.started);
     this.touch.setVisible(this.started);
     this.session?.sendEvent({ k: 'reset' });
     const slot = this.session ? this.session.slot : 0;
@@ -394,7 +430,7 @@ export class Game {
       return;
     }
     const ap = this.airport(id);
-    const { position, quaternion } = this.world.runwayStart(ap, (this.physics.cfg.id === 'b747' ? 130 : 80) + (slot % 4) * 140);
+    const { position, quaternion } = this.world.runwayStart(ap, ({ fighter: 80, narrow: 105, wide: 130 }[this.physics.cfg.kind]) + (slot % 4) * 140);
     this.physics.reset(position, quaternion);
     this.input.throttle = 0;
     this.hud.flash(`${this.airportLabel(ap)}  ENGINE OFF`, 'info', 5);
@@ -409,7 +445,7 @@ export class Game {
       return;
     }
     if (a === 'reset') {
-      this.spawn(this.settings.airportId);
+      this.respawn();
       if (this.menu.isOpen) this.closeMenu();
       return;
     }
@@ -502,7 +538,7 @@ export class Game {
       } else if (ev.type === 'partLost') {
         this.onPartLost(ev.id, ev.label, ev.point, ev.vel, ev.cause);
       } else if (ev.type === 'splash') {
-        this.fx.splash(ev.point, p.vel, p.cfg.id === 'b747' ? 30 : 16);
+        this.fx.splash(ev.point, p.vel, { fighter: 16, narrow: 22, wide: 30 }[p.cfg.kind]);
       } else if (ev.type === 'crash') {
         this.onCrash(ev.breakup, ev.point);
       }
@@ -558,7 +594,10 @@ export class Game {
     this.remote.update(dt, cam, this.canvas.clientWidth, this.canvas.clientHeight);
 
     if (this.started) {
-      this.hud.update(this.hudState(), dt);
+      const hs = this.hudState();
+      this.hud.update(hs, dt);
+      this.missionFrame(this.paused ? 0 : dt, hs.agl);
+      this.flightUi.update(hs.hdg, cam, m.root.position, this.uiTarget(), this.canvas.clientWidth, this.canvas.clientHeight);
       this.touch.update({
         throttle: input.throttle,
         hasAfterburner: cfg.afterburnerThrust > 0,
@@ -578,11 +617,13 @@ export class Game {
       airspeed: p.tas,
       stallWarning: p.stallWarning,
       engineRunning: p.engine === 'running',
-      jet: cfg.id === 'f15e' ? 'fighter' : 'airliner',
+      jet: cfg.kind === 'fighter' ? 'fighter' : 'airliner',
       cockpit: this.rig.mode === 'cockpit',
       paused: this.paused || p.crashed,
     });
 
+    this.sat?.update(dt, cam);
+    this.trees?.update(dt, cam.position);
     this.renderer.render(this.scene, cam);
   }
 
@@ -601,7 +642,7 @@ export class Game {
   private loosePart(model: AircraftModel, id: string, point: THREE.Vector3, vel: THREE.Vector3, cause: string, local: boolean): void {
     const part = model.detach(id, this.scene);
     const role = part?.def.role ?? 'gear';
-    const big = model.cfg.id === 'b747';
+    const big = model.cfg.kind !== 'fighter';
     if (part) {
       const spin = role === 'gear' ? 1.5 : role === 'engine' ? 2.5 : 4;
       _w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spin * 2);
@@ -644,7 +685,7 @@ export class Game {
 
   /** The airframe comes apart: every remaining piece of the model becomes debris. */
   private breakApart(m: AircraftModel, crashVel: THREE.Vector3, omegaW: THREE.Vector3, point: THREE.Vector3): void {
-    const big = m.cfg.id === 'b747';
+    const big = m.cfg.kind !== 'fighter';
     const speed = crashVel.length();
     this.world.ground(point.x, point.z, _sample);
     const water = _sample.surface === 'water';
@@ -689,6 +730,7 @@ export class Game {
       });
     if (!ok) return false;
     this.hud.setVisible(false);
+    this.flightUi.setVisible(false);
     this.touch.setVisible(false);
     this.remote.setVisible(false);
     this.replayUi.show(() => this.endReplay());
@@ -713,8 +755,10 @@ export class Game {
     this.netFrame(dt);
     this.audio.update({
       spool: 0, thrustFrac: 0, afterburner: 0, airspeed: 0, stallWarning: false, engineRunning: false,
-      jet: this.physics.cfg.id === 'f15e' ? 'fighter' : 'airliner', cockpit: false, paused: true,
+      jet: this.physics.cfg.kind === 'fighter' ? 'fighter' : 'airliner', cockpit: false, paused: true,
     });
+    this.sat?.update(dt, cam);
+    this.trees?.update(dt, cam.position);
     this.renderer.render(this.scene, cam);
     if (!running) this.endReplay();
   }
@@ -731,6 +775,10 @@ export class Game {
   private showCrashDialog(): void {
     const p = this.physics;
     this.crashShown = true;
+    if (this.mission) {
+      this.endMission();
+      return;
+    }
     this.crashDlg.show(p.lost.size > 0 ? `${p.crashReason} · ${p.lost.size} PARTS LOST` : p.crashReason);
   }
 
@@ -739,12 +787,155 @@ export class Game {
     return this.net?.session ?? null;
   }
 
+  // ------------------------------------------------------------------ career
+  private openCareer(): void {
+    this.home.hide();
+    this.leaveServer();
+    this.net?.setPresence('solo');
+    if (!this.career) this.career = new Career(this.world.airports);
+    const career = this.career;
+    if (!this.board) {
+      this.board = new CareerBoard(this.ui, career, {
+        accept: (job) => void this.startJob(job),
+        back: () => {
+          this.board?.hide();
+          this.showHome();
+        },
+      });
+    }
+    if (!this.resultDlg) {
+      const dlg = new ResultDialog(this.ui);
+      dlg.onNext = () => {
+        dlg.hide();
+        this.mission = null;
+        this.physics.payload = 0;
+        this.started = false;
+        this.paused = true;
+        this.hud.setVisible(false);
+        this.flightUi.setVisible(false);
+        this.touch.setVisible(false);
+        this.crashDlg.hide();
+        this.board?.show();
+      };
+      dlg.onRetry = () => {
+        const job = this.mission?.job;
+        dlg.hide();
+        if (job) void this.startJob(job);
+      };
+      this.resultDlg = dlg;
+    }
+    this.board.show();
+  }
+
+  private async startJob(job: Job): Promise<void> {
+    if (this.switching) return;
+    this.board?.hide();
+    this.resultDlg?.hide();
+    if (this.physics.cfg.id !== job.aircraft) {
+      await this.selectAircraft(job.aircraft);
+      this.applyQuality();
+    }
+    const dest = this.airport(job.to);
+    this.started = false;
+    this.spawn(job.from);
+    this.physics.payload = job.payload;
+    this.mission = new Mission(job, dest);
+    this.missionEndT = 0;
+    this.flightUi.setObjectives(job.title.toUpperCase(), this.mission.objectives());
+    const start = new StartDialog(this.ui, () => {
+      start.hide();
+      this.beginFlight();
+    });
+    start.set(this.physics.cfg.name, `${this.spawnLabel(job.from)} → ${job.to}`, job.brief,
+      job.payload > 0 ? `PAYLOAD ${(job.payload / 1000).toFixed(1)} T · ENGINE OFF` : 'ENGINE OFF, BRAKES FREE');
+  }
+
+  private missionFrame(dt: number, aglFt: number): void {
+    const ms = this.mission;
+    if (!ms) {
+      this.flightUi.setObjectives(null, []);
+      return;
+    }
+    if (!ms.done) {
+      ms.update(dt, this.physics, aglFt);
+      const msg = ms.takeMessage();
+      if (msg) this.hud.flash(msg, msg.startsWith('TOO HIGH') ? 'caution' : 'info', 3);
+    }
+    const j = ms.job;
+    const foot = j.timeLimit > 0 ? `${fmtTime(Math.max(0, j.timeLimit - ms.time))} LEFT · € ${j.reward.toLocaleString('en-US')}` : `${fmtTime(ms.time)} · € ${j.reward.toLocaleString('en-US')}`;
+    this.flightUi.setObjectives(j.title.toUpperCase(), ms.objectives(), foot);
+    // a successful job ends after a short pause on the runway; a crash goes through the crash flow
+    if (ms.done && ms.result?.success && !this.resultDlg?.visible) {
+      this.missionEndT += dt;
+      if (this.missionEndT > 1.5) this.endMission();
+    } else if (ms.done && !ms.result?.success && !this.physics.crashed && !this.resultDlg?.visible) {
+      this.endMission();
+    }
+  }
+
+  private endMission(): void {
+    const ms = this.mission;
+    const career = this.career;
+    if (!ms || !ms.result || !career || this.resultDlg?.visible) return;
+    const p = career.profile;
+    const before = career.rank;
+    p.money = Math.max(0, p.money + ms.result.money);
+    p.xp += ms.result.xp;
+    if (ms.result.success) {
+      p.jobs += 1;
+      const fpm = ms.touchdownFpm;
+      if (fpm > 0 && (p.bestTouchdownFpm === 0 || fpm < p.bestTouchdownFpm)) p.bestTouchdownFpm = fpm;
+      career.newBoard();
+    } else {
+      p.failed += 1;
+      career.save();
+    }
+    const after = career.rank;
+    this.paused = true;
+    this.crashDlg.hide();
+    this.resultDlg?.show(ms.result, after > before ? RANKS[after].name : null);
+  }
+
+  /** R / reset / crash dialog: restart the job in career, otherwise the chosen airport. */
+  private respawn(): void {
+    const ms = this.mission;
+    if (ms && this.career) {
+      this.resultDlg?.hide();
+      this.spawn(ms.job.from);
+      this.physics.payload = ms.job.payload;
+      this.mission = new Mission(ms.job, this.airport(ms.job.to));
+      this.missionEndT = 0;
+      this.paused = false;
+      return;
+    }
+    this.spawn(this.settings.airportId);
+  }
+
+  private uiTarget(): UiTarget | null {
+    const ms = this.mission;
+    if (ms) {
+      const t = ms.target();
+      if (!t) return null;
+      return { x: t.x, y: this.world.terrain.height(t.x, t.z) + 40, z: t.z, label: t.label };
+    }
+    const pos = this.model.root.position;
+    const ap = this.navIndex < 0 ? this.world.nearestAirport(pos.x, pos.z) : this.world.airports[this.navIndex];
+    return { x: ap.position[0], y: ap.position[1] + 30, z: ap.position[2], label: `${ap.id} RWY ${ap.designator}` };
+  }
+
   private showHome(): void {
+    this.mission = null;
+    this.physics.payload = 0;
+    this.flightUi.setObjectives(null, []);
+    this.resultDlg?.hide();
+    this.board?.hide();
+    if (this.physics.cfg.id !== this.settings.aircraft && !this.switching) void this.selectAircraft(this.settings.aircraft).then(() => this.applyQuality());
     this.started = false;
     this.paused = true;
     this.clearWreck();
     this.crashDlg.hide();
     this.hud.setVisible(false);
+    this.flightUi.setVisible(false);
     this.touch.setVisible(false);
     this.mpScreen?.hide();
     this.net?.setPresence('menu');
@@ -759,6 +950,7 @@ export class Game {
     this.home.hide();
     this.mpScreen?.hide();
     this.hud.setVisible(true);
+    this.flightUi.setVisible(true);
     this.touch.setVisible(true);
   }
 
@@ -1115,7 +1307,7 @@ export class Game {
       vneKt: p.cfg.vne,
       stallWarning: p.stallWarning,
       pullUp: airborne && aglM < 600 && vy < -6 && aglM / -vy < 8,
-      gearWarning: airborne && gearState !== 'DN' && aglM < 300 && vy < -1 && p.ias * MS_TO_KT < (p.cfg.id === 'b747' ? 200 : 220),
+      gearWarning: airborne && gearState !== 'DN' && aglM < 300 && vy < -1 && p.ias * MS_TO_KT < (p.cfg.kind === 'fighter' ? 220 : 200),
       overspeed: p.overspeed,
       engineHint: p.engine === 'off' && this.input.throttle > 0.05 && !p.crashed,
       nav: {

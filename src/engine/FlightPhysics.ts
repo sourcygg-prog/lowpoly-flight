@@ -129,6 +129,8 @@ export class FlightPhysics {
   crashed = false;
   crashReason = '';
   lastTouchdownRate = 0;
+  /** extra mass in kg carried on a career job (translational only) */
+  payload = 0;
   /** the aircraft came apart (wreckage simulation takes over) */
   breakup = false;
   /** linear / angular velocity just before the crash (body-frame omega) */
@@ -306,7 +308,7 @@ export class FlightPhysics {
   private step(dt: number, input: ControlInput, ground: GroundProvider): void {
     if (this.crashed) return;
     const cfg = this.cfg;
-    const m = cfg.mass;
+    const m = cfg.mass + this.payload;
     this.throttle = input.throttle;
     this.brakes = input.brakes;
     if (this.settleTimer > 0) this.settleTimer -= dt;
