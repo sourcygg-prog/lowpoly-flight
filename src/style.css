@@ -2252,3 +2252,10 @@ body.tug-phase .tug-ui {
   .btn.h2-item .ct { font-size: 20px; }
   .h2-acct .h2-who { display: none; }
 }
+
+body.follow-phase .tug-ui {
+  display: flex !important;
+}
+body.follow-phase .tug-ui .rel {
+  display: none;
+}

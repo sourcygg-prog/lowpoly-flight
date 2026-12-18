@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Terrain } from './Terrain';
+/** Anything that gives the contact height of the ground (World.ground). */
+export interface HeightFn {
+  height(x: number, z: number): number;
+}
 
 /**
  * Airport ground vehicles: the yellow tow tractor (which also works as the FOLLOW ME car
@@ -197,7 +200,7 @@ const _d = new THREE.Vector3();
 export class FollowMe {
   readonly v: Vehicle;
   private readonly path: Poly;
-  private readonly terrain: Terrain;
+  private readonly terrain: HeightFn;
   private s = 0; // car arc length
   private acS = 0; // aircraft arc length
   private speed = 0;
@@ -209,7 +212,7 @@ export class FollowMe {
   /** arc length of the line-up point (the second to last route point) */
   private readonly lineupS: number;
 
-  constructor(v: Vehicle, terrain: Terrain, route: THREE.Vector3[]) {
+  constructor(v: Vehicle, terrain: HeightFn, route: THREE.Vector3[]) {
     this.v = v;
     this.terrain = terrain;
     this.path = poly(route.map((p) => new THREE.Vector3(p.x, 0, p.z)));

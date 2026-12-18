@@ -61,6 +61,23 @@ export interface Stand {
   occupied: boolean;
 }
 
+/** The end of "06/24" that matches a take-off heading (in tens of degrees). */
+function rwyName(designator: string, hdg10: number): string {
+  const ends = designator.split('/').map((x) => x.trim()).filter(Boolean);
+  let best = String(hdg10).padStart(2, '0');
+  let bd = 99;
+  for (const e of ends) {
+    const n = parseInt(e, 10);
+    if (!Number.isFinite(n)) continue;
+    const d = Math.min(Math.abs(n - hdg10), 36 - Math.abs(n - hdg10));
+    if (d < bd) {
+      bd = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
 export interface AirportSite {
   ap: Airport;
   stands: Stand[];
@@ -266,7 +283,7 @@ export class Airports {
     const hdg = Math.round(((ap.headingDeg % 360) + 360) % 360 / 10) || 36;
     const site: AirportSite = {
       ap, stands: [], hold: P(uEnd, ap.runways[0].width / 2 + 52), route: [],
-      lineup: rs.position.clone(), lineupQ: rs.quaternion.clone(), rwy: String(hdg).padStart(2, '0'),
+      lineup: rs.position.clone(), lineupQ: rs.quaternion.clone(), rwy: rwyName(ap.designator, hdg),
     };
     const n = Math.min(L.stands, Math.floor((apronU * 2 - 40) / L.standGap));
     const standOff = ap.kind === 'hub' ? 125 : ap.kind === 'regional' ? 112 : 55;
@@ -563,7 +580,7 @@ export class Airports {
       if (!src) continue;
       const m = src.clone(true);
       m.position.copy(s.stand.position);
-      m.position.y += s.kind === 'b747' ? 5.6 : 3.95;
+      m.position.y += (s.kind === 'b747' ? 5.6 : 3.95) + 0.42;
       m.quaternion.copy(s.stand.quaternion);
       m.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) {
@@ -677,7 +694,7 @@ export class Airports {
       for (; d < len && n < 600; d += 12) {
         const x = a.x + ((b.x - a.x) * d) / len;
         const z = a.z + ((b.z - a.z) * d) / len;
-        m.makeTranslation(x, this.terrain.height(x, z) + 0.45, z);
+        m.makeTranslation(x, this.terrain.height(x, z) + 0.5, z);
         this.greens.setMatrixAt(n, m);
         n += 1;
       }

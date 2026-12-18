@@ -4,7 +4,7 @@ import type { FlightPhysics } from './FlightPhysics';
 import type { Input } from './Input';
 import { clamp } from './math';
 import { TUG_LEN, makeTug, rollWheels, type Vehicle } from './Vehicles';
-import type { Terrain } from './Terrain';
+import type { HeightFn } from './Vehicles';
 
 /**
  * Departure from the stand, like at a real airport: you first drive the tow tractor to
@@ -46,7 +46,7 @@ export class GroundOps {
   private speed = 0;
   private heading: number; // radians, forward = (sin, -cos)
   private steer = 0;
-  private readonly terrain: Terrain;
+  private readonly terrain: HeightFn;
   private readonly nose: THREE.Vector3; // nose gear, aircraft local
   private readonly main: THREE.Vector3; // main gear centre, aircraft local
   private yOff = 0;
@@ -55,7 +55,7 @@ export class GroundOps {
   private message = '';
   private canRelease = false;
 
-  constructor(terrain: Terrain, gear: { name: string; p: THREE.Vector3 }[], p: FlightPhysics) {
+  constructor(terrain: HeightFn, gear: { name: string; p: THREE.Vector3 }[], p: FlightPhysics) {
     this.terrain = terrain;
     this.root.name = 'GroundOps';
     const front = gear.find((g) => g.name === 'gear_front');

@@ -45,6 +45,10 @@ export interface GroundProvider {
 
 /** Runway surface sits 3 cm above the exactly flat terrain (see generate_map.py). */
 const RUNWAY_LIFT = 0.03;
+/** Contact heights above the terrain mesh, so wheels sit on what is drawn: airport concrete
+ * and asphalt strips are draped 0.4 m above the terrain, aerial photo tiles up to ~0.3 m. */
+export const PAVED_LIFT = 0.42;
+const GROUND_LIFT = 0.25;
 
 interface RunwayRect {
   ap: Airport;
@@ -276,18 +280,21 @@ export class World implements GroundProvider {
       const a = dx * r.fx + dz * r.fz;
       const c = dx * -r.fz + dz * r.fx;
       if (Math.abs(a) <= r.halfL && Math.abs(c) <= r.halfW) {
-        out.height = r.ap.elevation + RUNWAY_LIFT;
+        // on top of whatever is drawn there: the runway, or the aerial photo draped above it
+        out.height = Math.max(r.ap.elevation + RUNWAY_LIFT, this.terrain.height(x, z) + PAVED_LIFT);
         out.surface = 'runway';
         normal?.set(0, 1, 0);
         return out;
       }
     }
-    out.height = this.terrain.height(x, z, normal);
+    const h = this.terrain.height(x, z, normal);
+    out.height = h + GROUND_LIFT;
     for (const r of this.paved) {
       const dx = x - r.cx;
       const dz = z - r.cz;
       if (Math.abs(dx * r.fx + dz * r.fz) <= r.halfL && Math.abs(dx * -r.fz + dz * r.fx) <= r.halfW) {
         out.surface = 'runway';
+        out.height = h + PAVED_LIFT;
         return out;
       }
     }

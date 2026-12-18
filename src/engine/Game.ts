@@ -107,6 +107,8 @@ export class Game {
   private tugUi: HTMLElement | null = null;
   /** yellow car leading the aircraft from the apron to the runway */
   private follow: FollowMe | null = null;
+  /** contact height of the drawn ground, for vehicles */
+  private readonly contact = { height: (x: number, z: number) => this.world.ground(x, z, _sample).height };
   /** airport whose taxi route is shown while on the ground */
   private routeAp: string | null = null;
   private last = 0;
@@ -725,6 +727,7 @@ export class Game {
 
     const towing = this.ground && this.ground.phase !== 'done';
     document.body.classList.toggle('tug-phase', !!towing && showPlay);
+    document.body.classList.toggle('follow-phase', !!this.follow && showPlay && !towing);
     if (this.ground) {
       this.ground.update(dt, input, p, this.paused || !this.started);
       const msg = this.ground.takeMessage();
@@ -1474,7 +1477,7 @@ export class Game {
   private startGroundOps(): void {
     this.endGroundOps(true);
     this.physics.update(0.05, this.controls, this.world); // settle on the gear
-    const g = new GroundOps(this.world.terrain, this.model.gearPoints, this.physics);
+    const g = new GroundOps(this.contact, this.model.gearPoints, this.physics);
     this.ground = g;
     this.scene.add(g.root);
     this.rig.snap();
@@ -1484,14 +1487,12 @@ export class Game {
       const skip = document.createElement('button');
       skip.type = 'button';
       skip.className = 'btn small';
-      skip.textContent = 'SKIP PUSHBACK';
+      skip.textContent = 'SKIP TO RUNWAY';
       skip.addEventListener('pointerdown', (e) => e.stopPropagation());
-      skip.addEventListener('click', () => {
-        if (this.ground) this.ground.skip(this.physics);
-      });
+      skip.addEventListener('click', () => this.skipToRunway());
       const rel = document.createElement('button');
       rel.type = 'button';
-      rel.className = 'btn small primary';
+      rel.className = 'btn small primary rel';
       rel.textContent = 'RELEASE (E)';
       rel.addEventListener('pointerdown', (e) => e.stopPropagation());
       rel.addEventListener('click', () => this.onAction('tug'));
@@ -1499,12 +1500,12 @@ export class Game {
       this.ui.appendChild(b);
       this.tugUi = b;
     }
-    this.tugUi.classList.remove('hidden');
+    // visibility comes from the body classes tug-phase / follow-phase
   }
 
   /** Tractor phase over: control goes to the aircraft (or the phase is cancelled). */
   private endGroundOps(cancel: boolean): void {
-    this.tugUi?.classList.add('hidden');
+    // (tug UI visibility follows the body classes)
     const g = this.ground;
     if (!g) return;
     this.ground = null;
@@ -1521,10 +1522,26 @@ export class Game {
       this.endFollow();
       const v = g.releaseVehicle();
       this.scene.add(v.root);
-      this.follow = new FollowMe(v, this.world.terrain, [this.physics.pos.clone(), ...site.route]);
+      this.follow = new FollowMe(v, this.contact, [this.physics.pos.clone(), ...site.route]);
     } else {
       g.dispose();
     }
+  }
+
+  /** Straight onto the runway: lined up at the start, brakes off, ready for take-off. */
+  private skipToRunway(): void {
+    const id = this.routeAp;
+    const site = id ? this.airfields?.sites.get(id) : undefined;
+    this.endGroundOps(true);
+    this.endFollow();
+    if (!site) return;
+    const { position, quaternion } = this.world.runwayStart(site.ap, 70);
+    this.physics.reset(position, quaternion);
+    this.input.parkingBrake = false;
+    this.routeAp = null;
+    this.airfields?.showRoute(null);
+    this.rig.snap();
+    this.hud.flash(`LINED UP RWY ${site.rwy} · ENGINES (I) · FULL THRUST · ROTATE`, 'info', 6);
   }
 
   private endFollow(): void {
@@ -1568,7 +1585,7 @@ export class Game {
     if (site) {
       const pos = this.model.root.position;
       const lu = site.lineup;
-      if (!this.physics.onGround || this.physics.vel.length() > 45) {
+      if ((!this.physics.onGround && this.physics.agl > 15) || this.physics.vel.length() > 45) {
         this.routeAp = null;
         this.airfields?.showRoute(null);
       } else {
