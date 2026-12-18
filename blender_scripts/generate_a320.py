@@ -42,8 +42,8 @@ def mats():
         spinner=C.material("A320_Spinner", "#2A2D31", roughness=0.30, metallic=0.40),
         glass=C.material("A320_Glass", "#141B22", roughness=0.10, metallic=0.50),
         door=C.material("A320_Door", "#C9CED2", roughness=0.40, metallic=0.05),
-        gear=C.material("Gear_Strut", "#C9CDD1", roughness=0.45, metallic=0.25),
-        tire=C.material("Gear_Tire", "#1D1E20", roughness=0.92),
+        gear=C.material("Gear_Strut", "#B9BEC4", roughness=0.32, metallic=0.75),
+        tire=C.material("Gear_Tire", "#141516", roughness=0.97),
         nav_r=C.material("Nav_Red", "#EF4444", emission="#EF4444", emission_strength=3.0),
         nav_g=C.material("Nav_Green", "#22C55E", emission="#22C55E", emission_strength=3.0),
         nav_w=C.material("Nav_White", "#E8ECEF", emission="#E8ECEF", emission_strength=3.0),
@@ -355,7 +355,7 @@ def build():
     pivot = Vector((0, 11.6, -1.75))
     b.cylinder(pivot, (0, 11.6, GROUND_Z + nr + 0.15), 0.11, 0.09, 10, M["gear"])
     b.cylinder((0, 11.45, -2.4), (0, 11.75, GROUND_Z + nr + 0.1), 0.05, 0.05, 6, M["gear"])
-    wheels(b, 0.0, 11.6, GROUND_Z + nr, nr, 0.26, 0.24)
+    wheels(b, 0.0, 11.6, GROUND_Z + nr, nr, 0.30, 0.25)
     b.build("gear_front", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))), smooth=True)
 
     mr = 0.57
@@ -366,7 +366,7 @@ def build():
         pivot = Vector((x, y_g, wing_z(3.8) - 0.15))
         b.cylinder(pivot, (x, y_g, GROUND_Z + mr + 0.1), 0.15, 0.13, 10, M["gear"])
         b.cylinder((x - 0.55 * side, y_g + 0.1, pivot.z - 0.1), (x, y_g, GROUND_Z + mr + 0.7), 0.06, 0.06, 6, M["gear"])
-        wheels(b, x, y_g, GROUND_Z + mr, mr, 0.36, 0.45)
+        wheels(b, x, y_g, GROUND_Z + mr, mr, 0.43, 0.46)
         b.build(f"gear_main_{sfx}", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))), smooth=True)
 
     C.empty("cam_cockpit", (-0.45, 15.3, 0.95))

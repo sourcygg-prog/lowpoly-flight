@@ -40,8 +40,8 @@ def mats():
         fan=C.material("B747_Fan", "#767D84", roughness=0.35, metallic=0.70),
         spinner=C.material("B747_Spinner", "#C4C9CE", roughness=0.30, metallic=0.60),
         glass=C.material("B747_Glass", "#1A222A", roughness=0.15, metallic=0.40),
-        gear=C.material("Gear_Strut", "#C9CDD1", roughness=0.45, metallic=0.25),
-        tire=C.material("Gear_Tire", "#1D1E20", roughness=0.92),
+        gear=C.material("Gear_Strut", "#B9BEC4", roughness=0.32, metallic=0.75),
+        tire=C.material("Gear_Tire", "#141516", roughness=0.97),
         nav_r=C.material("Nav_Red", "#EF4444", emission="#EF4444", emission_strength=3.0),
         nav_g=C.material("Nav_Green", "#22C55E", emission="#22C55E", emission_strength=3.0),
         nav_w=C.material("Nav_White", "#E8ECEF", emission="#E8ECEF", emission_strength=3.0),
@@ -431,7 +431,7 @@ def build():
     b = C.MeshBuilder()
     pivot = Vector((0, 25.8, -2.6))
     b.cylinder(pivot, (0, 25.8, axle_z + 0.3), 0.16, 0.13, 8, M["gear"])
-    bogie(b, 0.0, 25.8, axle_z, wheel_r, 0.42, 1, 0.34)
+    bogie(b, 0.0, 25.8, axle_z, wheel_r, 0.45, 1, 0.36)
     b.build("gear_front", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))))
 
     # main gear: body + wing bogie per side, both hinged on the same lateral axis
@@ -442,7 +442,7 @@ def build():
         for gx in (1.9, 5.0):
             x = gx * side
             b.cylinder((x, y_g, -2.45), (x, y_g, axle_z + 0.15), 0.22, 0.18, 8, M["gear"])
-            bogie(b, x, y_g, axle_z, wheel_r, 0.44, 2, 0.62)
+            bogie(b, x, y_g, axle_z, wheel_r, 0.49, 2, 0.62)
         b.build(f"gear_main_{sfx}", C.frame_from_axes(pivot, Vector((1, 0, 0)), Vector((0, 0, 1))))
 
     C.empty("cam_cockpit", (-0.55, 28.9, 4.0))

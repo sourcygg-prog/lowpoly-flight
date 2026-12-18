@@ -8,7 +8,7 @@ import { CameraRig } from './CameraRig';
 import { Clouds } from './Clouds';
 import { SATELLITE_PRESETS, SatelliteLayer } from './Satellite';
 import { TREE_QUALITY, Trees } from './Trees';
-import { Cockpit, type CockpitAction } from './Cockpit';
+import { COCKPIT_LAYER, Cockpit, type CockpitAction } from './Cockpit';
 import { Airports } from './Airports';
 import { GroundOps } from './GroundOps';
 import { Walker } from './Walker';
@@ -619,6 +619,7 @@ export class Game {
     _ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(_ndc, this.rig.camera);
     this.raycaster.far = 3;
+    this.raycaster.layers.enableAll();
     const hits = this.raycaster.intersectObjects(cp.interactive.map((k) => k.mesh), true);
     const h = hits[0];
     const action = (h?.object.userData.cockpit as CockpitAction | undefined) ?? null;
@@ -883,8 +884,59 @@ export class Game {
 
     this.sat?.update(dt, cam);
     this.trees?.update(dt, cam.position);
-    this.renderer.render(this.scene, cam);
+    this.renderFrame(cam, this.rig.mode === 'cockpit' && !this.walker && !this.wreckFocus && !p.crashed);
   }
+
+  /**
+   * Cockpit view is drawn in two passes: the world with a normal near plane (so distant
+   * ground layers do not flicker), then, after clearing depth, only the cockpit (layer 1)
+   * with a near plane of a few centimetres, so nothing close is cut off.
+   */
+  private renderFrame(cam: THREE.PerspectiveCamera, cockpit: boolean): void {
+    if (!this.lightsLayered) {
+      let n = 0;
+      this.scene.traverse((o) => {
+        if ((o as THREE.Light).isLight) {
+          o.layers.enable(COCKPIT_LAYER);
+          n += 1;
+        }
+      });
+      this.lightsLayered = n > 0;
+    }
+    cam.layers.set(0);
+    if (!cockpit) {
+      this.renderer.render(this.scene, cam);
+      return;
+    }
+    const near = cam.near;
+    const far = cam.far;
+    cam.near = 1.2;
+    cam.updateProjectionMatrix();
+    this.renderer.render(this.scene, cam);
+    const bg = this.scene.background;
+    const fog = this.scene.fog;
+    this.scene.background = null;
+    this.scene.fog = null;
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    cam.layers.set(COCKPIT_LAYER);
+    cam.near = 0.03;
+    cam.far = 20;
+    cam.updateProjectionMatrix();
+    const sm = this.renderer.shadowMap.autoUpdate;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.render(this.scene, cam);
+    this.renderer.shadowMap.autoUpdate = sm;
+    this.renderer.autoClear = true;
+    this.scene.background = bg;
+    this.scene.fog = fog;
+    cam.layers.set(0);
+    cam.near = near;
+    cam.far = far;
+    cam.updateProjectionMatrix();
+  }
+
+  private lightsLayered = false;
 
   // ------------------------------------------------------------------ damage
   private onPartLost(id: string, label: string, point: THREE.Vector3, vel: THREE.Vector3, cause: string): void {

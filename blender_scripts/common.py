@@ -393,6 +393,30 @@ def quad_overlay(builder, A, B, Cc, D, s0, s1, t0, t1, offset, mat):
 
 
 def wheel(builder, center, radius, width, mat_tire, mat_hub, sides=10):
-    c = Vector(center)
-    half = Vector((width / 2, 0, 0))
-    builder.cylinder(c - half, c + half, radius, radius, sides, mat_tire, mat_cap=mat_hub)
+    """Aircraft tyre on a dished metal rim: bulged sidewalls, rounded shoulders and
+    circumferential tread grooves, built as one surface of revolution around the axle (x)."""
+    r, w = radius, width
+    sides = 20
+    half = [
+        (0.0, -0.30 * w),          # hub cap centre
+        (0.22 * r, -0.36 * w),     # hub boss
+        (0.50 * r, -0.34 * w),     # rim dish
+        (0.60 * r, -0.47 * w),
+        (0.63 * r, -0.50 * w),     # rim flange
+        (0.66 * r, -0.49 * w),     # bead
+        (0.80 * r, -0.54 * w),     # sidewall bulge
+        (0.985 * r, -0.40 * w),    # shoulder
+        (1.0 * r, -0.30 * w),
+        (0.985 * r, -0.22 * w),    # groove
+        (1.0 * r, -0.14 * w),
+        (0.985 * r, -0.04 * w),    # groove
+        (1.0 * r, 0.0),
+    ]
+    prof = half + [(rr, -d) for rr, d in reversed(half[:-1])]
+    n_hub = 4  # segments on the rim/hub (first 4 of the half profile)
+    seg = len(prof) - 1
+    mats = []
+    for i in range(seg):
+        k = i if i < len(half) - 1 else seg - 1 - i
+        mats.append(mat_hub if k < n_hub else mat_tire)
+    lathe(builder, center, (1, 0, 0), prof, sides, mats)

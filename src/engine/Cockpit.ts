@@ -61,6 +61,9 @@ interface Screen {
 const MONO = 'ui-monospace, Menlo, Consolas, monospace';
 const SANS = 'system-ui, "Segoe UI", Roboto, sans-serif';
 
+/** Render layer of all cockpit interiors (see Game.render). */
+export const COCKPIT_LAYER = 1;
+
 // ------------------------------------------------------------------ painting helpers
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -675,6 +678,8 @@ export class Cockpit {
         o.receiveShadow = false;
         o.renderOrder = 2;
       }
+      // drawn in its own pass (layer 1) with a tiny near plane: no clipping, no z-fighting
+      o.layers.set(COCKPIT_LAYER);
     });
     this.root.visible = false;
   }
@@ -786,10 +791,10 @@ export class Cockpit {
     // ---- glareshield: curved lip extruded across the deck, autopilot panel in front
     const prof = new THREE.Shape();
     prof.moveTo(0, 0);
-    prof.lineTo(0.42, 0);
-    prof.quadraticCurveTo(0.47, 0, 0.47, -0.04);
-    prof.lineTo(0.47, -0.09);
-    prof.quadraticCurveTo(0.46, -0.12, 0.42, -0.12);
+    prof.lineTo(0.2, 0);
+    prof.quadraticCurveTo(0.25, 0, 0.25, -0.04);
+    prof.lineTo(0.25, -0.09);
+    prof.quadraticCurveTo(0.24, -0.12, 0.2, -0.12);
     prof.lineTo(0, -0.1);
     prof.lineTo(0, 0);
     const gsGeo = new THREE.ExtrudeGeometry(prof, { depth: 2.15, bevelEnabled: false, curveSegments: 8 });
@@ -798,12 +803,12 @@ export class Cockpit {
     gs.rotation.y = -Math.PI / 2;
     gs.position.set(0, yTop, zP - 0.05);
     R.add(gs);
-    const fcu = this.screen(0.78, 0.075, 700, drawFCU, R, 0, yTop - 0.06, zP + 0.425);
+    const fcu = this.screen(0.78, 0.075, 700, drawFCU, R, 0, yTop - 0.06, zP + 0.205);
     fcu.rotation.x = -5 * DEG;
-    for (const xx of [-0.27, -0.12, 0.08, 0.28]) this.mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.022, 16), M.knob, xx, yTop - 0.105, zP + 0.44).rotation.x = Math.PI / 2;
+    for (const xx of [-0.27, -0.12, 0.08, 0.28]) this.mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.022, 16), M.knob, xx, yTop - 0.105, zP + 0.22).rotation.x = Math.PI / 2;
     for (const sx of [cap, fo]) {
-      this.box(0.3, 0.075, 0.01, M.panel, sx, yTop - 0.06, zP + 0.425);
-      for (const kx of [-0.08, 0.08]) this.mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.02, 16), M.knob, sx + kx, yTop - 0.06, zP + 0.44).rotation.x = Math.PI / 2;
+      this.box(0.3, 0.075, 0.01, M.panel, sx, yTop - 0.06, zP + 0.205);
+      for (const kx of [-0.08, 0.08]) this.mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.02, 16), M.knob, sx + kx, yTop - 0.06, zP + 0.22).rotation.x = Math.PI / 2;
     }
 
     // ---- windshield frame: one painted shape with real window openings
@@ -891,12 +896,30 @@ export class Cockpit {
       ov.rotation.x = Math.PI / 2 + 12 * DEG;
       R.add(ov);
     }
+    this.M.wall.side = THREE.DoubleSide;
     for (const sx of [-1, 1]) {
       this.box(0.05, 0.75, 2.3, M.wall, sx * 1.2, e.y - 0.56, e.z - 0.05);
       this.box(0.22, 0.05, 2.2, M.panel, sx * 1.1, e.y - 0.19, e.z);
       this.box(0.3, 0.1, 0.7, M.panel, sx * 0.98, e.y - 0.5, e.z - 0.1);
     }
-    this.box(2.4, 0.04, 2.2, M.floor, 0, e.y - 1.15, e.z - 0.2);
+    this.box(2.4, 0.04, 2.6, M.floor, 0, e.y - 1.15, e.z);
+    // closed cabin behind the side windows: upper side walls, roof, rear bulkhead with door
+    {
+      const zw = zP + 1.55;
+      const zb = e.z + 1.2;
+      for (const sx of [-1, 1]) this.box(0.05, top - (e.y - 0.2), zb - zw, M.wall, sx * 1.19, (top + e.y - 0.2) / 2, (zw + zb) / 2);
+      this.box(2.4, 0.04, zb - (e.z - 0.6), M.wall, 0, top + 0.03, (zb + e.z - 0.6) / 2);
+      this.box(2.4, top - (e.y - 1.15), 0.05, M.wall, 0, (top + e.y - 1.15) / 2, zb);
+      this.box(0.7, 1.45, 0.02, M.panel, 0.2, e.y - 1.15 + 0.73, zb - 0.03);
+      this.mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.12, 8), M.chrome, -0.08, e.y - 0.3, zb - 0.06).rotation.z = Math.PI / 2;
+      // captain seat (the F/O seat is below); seen when looking back
+      const s = new THREE.Group();
+      s.position.set(cap, e.y - 0.85, e.z + 0.45);
+      R.add(s);
+      this.box(0.5, 0.1, 0.5, M.seat, 0, 0, 0, s);
+      this.box(0.5, 0.75, 0.1, M.seat, 0, 0.4, 0.25, s).rotation.x = 10 * DEG;
+      this.box(0.3, 0.2, 0.1, M.seat, 0, 0.85, 0.3, s);
+    }
     this.box(2.1, 0.45, 0.32, M.panel, 0, e.y - 0.88, zP + 0.06);
     for (const px2 of [cap - 0.12, cap + 0.12, fo - 0.12, fo + 0.12]) this.box(0.09, 0.2, 0.03, M.dark, px2, e.y - 1.0, zP + 0.25).rotation.x = -25 * DEG;
     {
