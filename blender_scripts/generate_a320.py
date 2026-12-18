@@ -97,13 +97,17 @@ def build():
 
     # ================================================================ fuselage
     n = 28
-    spec = [  # y, zc, hw, ht, hb
-        (17.45, -0.36, 0.42, 0.42, 0.40),
-        (17.10, -0.27, 0.92, 0.92, 0.82),
-        (16.55, -0.17, 1.33, 1.38, 1.27),
-        (15.80, -0.09, 1.66, 1.76, 1.62),
-        (14.85, -0.03, 1.88, 1.99, 1.88),
-        (13.70, 0.00, R, HT, 2.03),
+    # smooth, slightly droopy A320 nose: the crown drops steeply in front of the windscreen,
+    # the belly stays low and flat, the tip is round and sits below the centre line
+    TIP_Y, TIP_Z, NOSE_Y0 = 17.68, -0.55, 12.6
+    spec = []
+    for sn in (0.995, 0.98, 0.955, 0.92, 0.88, 0.83, 0.77, 0.7, 0.62, 0.53, 0.42, 0.3, 0.15, 0.0):
+        yy = NOSE_Y0 + (TIP_Y - NOSE_Y0) * sn
+        top = TIP_Z + (HT - TIP_Z) * (1 - sn ** 2.4) ** 0.55
+        bot = TIP_Z + (-HT - TIP_Z) * (1 - sn ** 3.0) ** 0.42
+        hwn = R * max(0.02, 1 - sn ** 2.6) ** 0.47
+        spec.append((yy, (top + bot) / 2, hwn, (top - bot) / 2, (top - bot) / 2))
+    spec += [
         (12.00, 0.00, R, HT, HT),
         (-8.50, 0.00, R, HT, HT),
         (-10.8, 0.10, 1.95, 2.02, 1.92),
@@ -115,7 +119,7 @@ def build():
     ]
     rings = [C.ring(y, zc, hw, ht, hb, n) for (y, zc, hw, ht, hb) in spec]
     f0 = len(body.faces)
-    body.loft([Vector((0, 17.60, -0.38))] + rings + [Vector((0, -19.97, 1.08))], M["white"])
+    body.loft([Vector((0, TIP_Y + 0.01, TIP_Z))] + rings + [Vector((0, -19.97, 1.08))], M["white"])
     navy_i = body._mi(M["navy"])
     for fi in range(f0, len(body.faces)):
         vs = [body.verts[v] for v in body.faces[fi]]
@@ -140,16 +144,17 @@ def build():
     ]
     body.loft(fair, M["navy"])
 
-    # cockpit windscreen: dark band on the upper nose rings
-    def face_quads(k, i0, i1):
-        for i in range(i0, i1):
-            a, b = rings[i], rings[i + 1]
-            yield a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]
-
-    # face k is centred at (k + 1) * 360 / n degrees from +X toward +Z
-    for k in range(2, 12):
-        for A, B, Cc, D in face_quads(k, 2, 3):
-            C.quad_overlay(deco, A, B, Cc, D, 0.0, 1.0, 0.15, 0.80, 0.012, M["glass"])
+    # cockpit windows: windscreen, sliding side window, rear side window (both sides),
+    # projected from the pilots' eye point onto the nose so they hug the surface
+    eye = (0.0, 15.0, 0.75)
+    cockpit_w = [
+        [(0.06, 16.95, 0.62), (0.06, 16.3, 1.3), (0.8, 16.05, 1.22), (0.88, 16.65, 0.56)],
+        [(1.0, 16.5, 0.52), (0.92, 16.0, 1.18), (1.35, 15.6, 1.14), (1.5, 15.7, 0.5)],
+        [(1.55, 15.5, 0.5), (1.4, 15.42, 1.1), (1.62, 14.85, 1.05), (1.75, 14.9, 0.5)],
+    ]
+    for side in (1, -1):
+        for w in cockpit_w:
+            C.conformal_window(deco, body, [(x * side, y, z) for (x, y, z) in w], eye, M["glass"], off=0.02)
 
     # cabin windows and doors (both sides)
     zw = 0.62

@@ -420,3 +420,78 @@ def wheel(builder, center, radius, width, mat_tire, mat_hub, sides=10):
         k = i if i < len(half) - 1 else seg - 1 - i
         mats.append(mat_hub if k < n_hub else mat_tire)
     lathe(builder, center, (1, 0, 0), prof, sides, mats)
+
+
+def _ray_tri(o, d, a, b, c):
+    e1 = b - a
+    e2 = c - a
+    p = d.cross(e2)
+    det = e1.dot(p)
+    if abs(det) < 1e-9:
+        return None
+    inv = 1.0 / det
+    t0 = o - a
+    u = t0.dot(p) * inv
+    if u < 0 or u > 1:
+        return None
+    q = t0.cross(e1)
+    v = d.dot(q) * inv
+    if v < 0 or u + v > 1:
+        return None
+    t = e2.dot(q) * inv
+    return t if t > 1e-6 else None
+
+
+def conformal_window(deco, body, corners, origin, mat, off=0.03, nu=8, nv=6):
+    """Window decal that hugs the fuselage: a grid between four corner points is projected
+    from `origin` (a point inside the fuselage, e.g. the pilot's eye) onto the body mesh
+    along rays, lifted by `off` along the surface normal. Corners: bottom-inner, top-inner,
+    top-outer, bottom-outer (any consistent order). Faces are wound to face outward."""
+    O = Vector(origin)
+    cs = [Vector(c) for c in corners]
+    cen = sum(cs, Vector((0, 0, 0))) / 4
+    reach = max((c - O).length for c in cs) + 3.0
+    tris = []
+    for f in body.faces:
+        vs = [body.verts[i] for i in f]
+        m = sum(vs, Vector((0, 0, 0))) / len(vs)
+        if (m - O).length > reach and (m - cen).length > 3.0:
+            continue
+        for k in range(1, len(vs) - 1):
+            tris.append((vs[0], vs[k], vs[k + 1]))
+
+    def hit(p):
+        d = (p - O).normalized()
+        best = None
+        bn = None
+        for a, b, c in tris:
+            t = _ray_tri(O, d, a, b, c)
+            if t is not None and (best is None or t < best):
+                best = t
+                bn = (b - a).cross(c - a).normalized()
+        if best is None:
+            return p, d
+        if bn.dot(d) < 0:
+            bn = -bn
+        return O + d * best + bn * off, d
+
+    grid = []
+    dirs = []
+    for i in range(nu + 1):
+        u = i / nu
+        row = []
+        for j in range(nv + 1):
+            v = j / nv
+            p = (cs[0] * (1 - u) * (1 - v) + cs[1] * (1 - u) * v + cs[2] * u * v + cs[3] * u * (1 - v))
+            h, d = hit(p)
+            row.append(h)
+            dirs.append(d)
+        grid.append(row)
+    dav = sum(dirs, Vector((0, 0, 0))).normalized()
+    for i in range(nu):
+        for j in range(nv):
+            q = [grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]
+            n = (q[1] - q[0]).cross(q[3] - q[0])
+            if n.dot(dav) < 0:
+                q.reverse()
+            deco.poly(q, mat)

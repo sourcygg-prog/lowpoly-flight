@@ -255,9 +255,6 @@ def build():
             side_quad(y, y - 0.24, 4.05, 4.40, M["glass"], side)
             y -= 0.53
         # cockpit side windows on the nose slope
-        side_quad(31.25, 30.65, 1.75, 2.35, M["glass"], side, 0.03)
-        side_quad(30.55, 29.85, 2.35, 3.05, M["glass"], side, 0.03)
-        side_quad(29.70, 29.05, 2.95, 3.55, M["glass"], side, 0.03)
         # dark green cheat line with gold pinstripe
         # in short pieces so they follow the fuselage where it tapers
         yy = 27.0
@@ -267,17 +264,16 @@ def build():
             side_quad(yy, y2, -0.42, -0.32, M["gold"], side, 0.03)
             yy = y2
 
-    # cockpit windscreen on the upper nose
-    def face_quads(k, i0, i1):
-        for i in range(i0, i1):
-            a2, b2 = rings[i], rings[i + 1]
-            yield a2[k], a2[(k + 1) % n], b2[(k + 1) % n], b2[k]
-
-    # cockpit windows on the front of the upper deck (between the rings at y 30.0 and 28.6)
-    i0 = spec_y.index(30.6)
-    for k in range(6, 12):
-        for A, B, Cc, D in face_quads(k, i0, i0 + 1):
-            C.quad_overlay(deco, A, B, Cc, D, 0.08, 0.92, 0.1, 0.8, 0.03, M["glass"])
+    # cockpit windows on the front of the upper deck, projected from the pilots' eye point
+    eye = (0.0, 28.35, 3.65)
+    cockpit_w = [
+        [(0.07, 30.0, 3.5), (0.07, 29.35, 4.15), (0.75, 29.25, 4.05), (0.85, 29.85, 3.45)],
+        [(1.0, 29.7, 3.4), (0.9, 29.2, 4.0), (1.35, 28.85, 3.95), (1.5, 29.1, 3.35)],
+        [(1.6, 28.95, 3.35), (1.45, 28.75, 3.9), (1.75, 28.2, 3.85), (1.85, 28.3, 3.3)],
+    ]
+    for side in (1, -1):
+        for w in cockpit_w:
+            C.conformal_window(deco, body, [(x * side, y, z) for (x, y, z) in w], eye, M["glass"], off=0.03)
 
     # ================================================================ wings
     flap_x = (3.4, 21.3)
