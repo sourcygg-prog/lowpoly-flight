@@ -4,7 +4,7 @@
  * alphabet and length, numbers must be finite and are clamped.
  */
 
-export const PROTO = 2;
+export const PROTO = 3;
 export const MAX_PLAYERS = 8;
 export type AcId = 'f15e' | 'a320' | 'b747';
 const AC: readonly string[] = ['f15e', 'a320', 'b747'];
@@ -126,7 +126,12 @@ export type RoomEvent =
   | { k: 'reset' }
   | { k: 'ac'; ac: AcId }
   /** mid-air collision: `target` lost (or broke at) `part` */
-  | { k: 'hit'; target: number; part: string; speed: number };
+  | { k: 'hit'; target: number; part: string; speed: number }
+  /** co-pilot operates something in `target`'s aircraft */
+  | { k: 'crew'; target: number; a: CrewAction };
+
+export type CrewAction = 'gear' | 'flaps' | 'flapsUp' | 'engine' | 'parkBrake';
+const CREW: readonly string[] = ['gear', 'flaps', 'flapsUp', 'engine', 'parkBrake'];
 
 export type RoomMsg =
   | { t: 'join'; v: number; name: string; ac: AcId; code: string }
@@ -139,10 +144,14 @@ export type RoomMsg =
 
 /** State vector: t, pos xyz, quat xyzw, vel xyz, gear, flaps, ab, spool, pitch, roll, yaw,
  * flags (1 crashed, 2 broke apart, 4 on the ground) */
-export const STATE_LEN = 19;
+export const STATE_LEN = 25;
+/** extra state: [19] crew mode (0 in own aircraft, 1 on foot, 2 co-pilot), [20..22] person
+ * position, [23] person heading, [24] id of the aircraft ridden as co-pilot (255 none) */
+export const ST_MODE = 19;
 const STATE_LIM: [number, number][] = [
   [0, 1e9], [-2e5, 2e5], [-1e3, 3e4], [-2e5, 2e5], [-1, 1], [-1, 1], [-1, 1], [-1, 1],
   [-1500, 1500], [-1500, 1500], [-1500, 1500], [0, 1], [0, 45], [0, 1], [0, 1.2], [-1, 1], [-1, 1], [-1, 1], [0, 15],
+  [0, 2], [-2e5, 2e5], [-1e3, 3e4], [-2e5, 2e5], [-100, 100], [0, 255],
 ];
 
 function readPlayers(v: unknown): PlayerInfo[] {
@@ -179,6 +188,8 @@ export function readEvent(v: unknown): RoomEvent | null {
       const part = str(o.part, 24);
       return /^[a-z0-9_]+$/.test(part) ? { k: 'hit', target: Math.round(num(o.target, 0, 255)), part, speed: num(o.speed, 0, 3000) } : null;
     }
+    case 'crew':
+      return typeof o.a === 'string' && CREW.includes(o.a) ? { k: 'crew', target: Math.round(num(o.target, 0, 255)), a: o.a as CrewAction } : null;
     default:
       return null;
   }

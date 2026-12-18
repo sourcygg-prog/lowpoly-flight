@@ -1938,3 +1938,49 @@ body.tug-phase .tc-throttle,
 body.tug-phase .throttle-panel {
   display: none !important;
 }
+
+/* ---------- on foot / co-pilot (multiplayer) */
+.foot-ui {
+  display: none;
+  position: absolute;
+  inset: auto 0 calc(var(--safe-b) + 20px) 0;
+  pointer-events: none;
+  justify-content: center;
+}
+body.on-foot .foot-ui,
+body.crew-seat .foot-ui {
+  display: flex;
+}
+.foot-ui .use-btn {
+  pointer-events: auto;
+}
+.walk-pad {
+  display: none;
+  position: absolute;
+  left: calc(var(--safe-l, 0px) + 20px);
+  bottom: 0;
+  grid-template-columns: repeat(3, 56px);
+  grid-template-rows: repeat(2, 56px);
+  gap: 6px;
+  pointer-events: auto;
+}
+.walk-pad .btn {
+  font-size: 20px;
+  padding: 0;
+  touch-action: none;
+}
+.walk-pad .wp-u { grid-column: 2; grid-row: 1; }
+.walk-pad .wp-l { grid-column: 1; grid-row: 2; }
+.walk-pad .wp-d { grid-column: 2; grid-row: 2; }
+.walk-pad .wp-r { grid-column: 3; grid-row: 2; }
+@media (pointer: coarse) {
+  body.on-foot .walk-pad { display: grid; }
+}
+body.on-foot .hud > :not(.hud-msg),
+body.crew-seat .hud > :not(.hud-msg),
+body.on-foot .tc-throttle,
+body.crew-seat .tc-throttle,
+body.on-foot .tc-buttons,
+body.crew-seat .tc-buttons {
+  display: none !important;
+}

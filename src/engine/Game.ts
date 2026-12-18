@@ -11,6 +11,7 @@ import { TREE_QUALITY, Trees } from './Trees';
 import { Cockpit, type CockpitAction } from './Cockpit';
 import { Airports } from './Airports';
 import { GroundOps } from './GroundOps';
+import { Walker } from './Walker';
 import type { Account } from '../net/Account';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
@@ -18,7 +19,7 @@ import { Wreckage, type WreckBody } from './Wreckage';
 import { ReplayPlayer, ReplayRecorder } from './Replay';
 import { RemotePlayers, SEND_HZ } from './Remote';
 import { Net, type RoomSession } from '../net/Net';
-import { STATE_LEN, type AcId, type RoomEvent } from '../net/Protocol';
+import { STATE_LEN, type AcId, type CrewAction, type RoomEvent } from '../net/Protocol';
 import { HomeScreen, MultiplayerScreen } from '../ui/Home';
 import { ChatPanel, type ChatTab } from '../ui/Chat';
 import { collide, reach, type Body } from './Collision';
@@ -40,6 +41,8 @@ import { Career, Mission, RANKS, fmtTime, type Job } from './Career';
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const _ndc = new THREE.Vector2();
 const _tugEye = new THREE.Vector3(0, 2.3, 1.0);
+const _crewEye = new THREE.Vector3();
+const _far = new THREE.Vector3(1e9, 0, 0);
 const RAD = 180 / Math.PI;
 /** pseudo airport id for the airborne start over the city */
 export const AIR_START = 'AIR';
@@ -93,6 +96,13 @@ export class Game {
   private airfields: Airports | null = null;
   /** tow tractor phase at the stand (null when flying or after release) */
   private ground: GroundOps | null = null;
+  /** multiplayer: on foot (walker set), co-pilot in another player's aircraft (crewOf >= 0) */
+  private walker: Walker | null = null;
+  private crewOf = -1;
+  private crewCockpits = new Map<AcId, Cockpit>();
+  private crewKnown = '';
+  private crewPrev = { gear: 1, onGround: true, alt: 0 };
+  private crewTasks = { flaps: false, gearUp: false, gearDown: false, landed: false };
   private tugUi: HTMLElement | null = null;
   /** airport whose taxi route is shown while on the ground */
   private routeAp: string | null = null;
@@ -458,6 +468,8 @@ export class Game {
 
   private spawn(id: string): void {
     this.endGroundOps(true);
+    this.endFoot();
+    this.crewOf = -1;
     this.routeAp = null;
     this.airfields?.showRoute(null);
     this.input.parkingBrake = false;
@@ -485,6 +497,12 @@ export class Game {
       this.physics.reset(stand.position, stand.quaternion);
       this.input.parkingBrake = true;
       this.routeAp = ap.id;
+      if (this.session) {
+        // multiplayer: start on foot next to the own aircraft
+        this.startFoot();
+        this.hud.flash(`${ap.id} · WALK TO YOUR AIRCRAFT OR A FRIEND'S · E AT THE DOOR`, 'info', 7);
+        return;
+      }
       this.startGroundOps();
       this.hud.flash(`${ap.id} STAND · DRIVE THE TOW TRACTOR TO THE NOSE GEAR`, 'info', 6);
       return;
@@ -509,6 +527,20 @@ export class Game {
     }
     if (this.paused) return;
     const p = this.physics;
+    if (a === 'tug' && !this.ground) {
+      this.useDoor();
+      return;
+    }
+    if (this.walker && a !== 'camera') return;
+    if (this.crewOf >= 0 && a !== 'camera') {
+      const map: Partial<Record<GameAction, CrewAction>> = { gear: 'gear', flaps: 'flaps', engine: 'engine', parkBrake: 'parkBrake' };
+      const ca = map[a];
+      if (ca) {
+        this.session?.sendEvent({ k: 'crew', target: this.crewOf, a: ca });
+        this.hud.flash(`CO-PILOT: ${{ gear: 'GEAR', flaps: 'FLAPS', flapsUp: 'FLAPS UP', engine: 'ENGINES', parkBrake: 'PARKING BRAKE' }[ca]}`, 'info', 1.5);
+      }
+      return;
+    }
     switch (a) {
       case 'flaps':
         p.cycleFlaps();
@@ -666,6 +698,19 @@ export class Game {
       c.roll = 0;
       c.yaw = 0;
     }
+    const notPilot = !!this.walker || this.crewOf >= 0;
+    if (notPilot) {
+      // own aircraft stays parked while we walk around or ride along
+      c.pitch = 0;
+      c.roll = 0;
+      c.yaw = 0;
+      c.throttle = 0;
+      c.brakes = true;
+      if (this.walker && !this.paused && this.started && !this.menu.isOpen) this.walker.update(dt, input);
+    }
+    document.body.classList.toggle('on-foot', !!this.walker);
+    if ((this.walker || this.crewOf >= 0) && !this.footUi) this.buildFootUi();
+    document.body.classList.toggle('crew-seat', this.crewOf >= 0);
 
     if (this.replay.active) {
       this.replayFrame(dt);
@@ -735,6 +780,25 @@ export class Game {
     let chaseDist = cfg.chaseDistance;
     let eye = m.cockpitEye;
     let chaseH = cfg.chaseHeight;
+    let crewAc: ReturnType<RemotePlayers['aircraft']> = null;
+    if (this.walker) {
+      focus = this.walker.pos;
+      focusQ = this.walker.quat;
+      chaseDist = 5.5;
+      chaseH = 1.9;
+      eye = Walker.EYE;
+    } else if (this.crewOf >= 0) {
+      crewAc = this.remote.aircraft(this.crewOf);
+      if (!crewAc) {
+        this.leaveCrew('PILOT LEFT · YOU ARE BACK ON FOOT');
+      } else {
+        focus = crewAc.model.root.position;
+        focusQ = crewAc.model.root.quaternion;
+        chaseDist = crewAc.model.cfg.chaseDistance;
+        chaseH = crewAc.model.cfg.chaseHeight;
+        eye = this.crewEye(crewAc.model);
+      }
+    }
     if (towing && this.ground) {
       if (this.ground.phase === 'drive') {
         // follow the tractor
@@ -779,7 +843,8 @@ export class Game {
       const hs = this.hudState();
       this.hud.update(hs, dt);
       const cp = this.cockpits.get(cfg.id);
-      const inCockpit = this.rig.mode === 'cockpit' && !this.wreckFocus && !p.crashed;
+      const inCockpit = this.rig.mode === 'cockpit' && !this.wreckFocus && !p.crashed && !notPilot;
+      this.crewFrame(dt, crewAc);
       this.hud.setLayout(inCockpit ? (cfg.kind === 'fighter' ? 'hud' : 'cockpit') : this.hudFull ? 'full' : 'compact');
       document.body.classList.toggle('in-cockpit', inCockpit);
       cp?.update(dt, {
@@ -1044,6 +1109,24 @@ export class Game {
   }
 
   private missionFrame(dt: number, aglFt: number): void {
+    if (this.walker) {
+      this.flightUi.setObjectives('ON FOOT', [
+        { text: 'Walk: W / S, turn: A / D, run: Shift', state: 'active' },
+        { text: 'At the door press E: your aircraft = captain, a friend\'s = co-pilot', state: 'todo' },
+      ]);
+      return;
+    }
+    if (this.crewOf >= 0) {
+      const t = this.crewTasks;
+      const st = (done: boolean, active: boolean): 'done' | 'active' | 'todo' => (done ? 'done' : active ? 'active' : 'todo');
+      this.flightUi.setObjectives('CO-PILOT', [
+        { text: 'Set takeoff flaps (F)', state: st(t.flaps, !t.flaps) },
+        { text: 'Positive climb: gear up (G)', state: st(t.gearUp, t.flaps && !t.gearUp) },
+        { text: 'Approach: gear down (G)', state: st(t.gearDown, t.gearUp && !t.gearDown) },
+        { text: 'Land safely', state: st(t.landed, t.gearDown && !t.landed) },
+      ], 'E: LEAVE ON THE GROUND');
+      return;
+    }
     if (this.ground && this.ground.phase !== 'done') {
       this.flightUi.setObjectives('PUSHBACK', this.ground.objectives());
       return;
@@ -1091,6 +1174,237 @@ export class Game {
     this.paused = true;
     this.crashDlg.hide();
     this.resultDlg?.show(ms.result, after > before ? RANKS[after].name : null);
+  }
+
+  // ------------------------------------------------------------------ on foot / crew
+  /** Boarding door: left side, a bit behind the nose gear, at ground level. */
+  private doorOf(model: AircraftModel, pos: THREE.Vector3, quat: THREE.Quaternion): THREE.Vector3 {
+    const nose = model.gearPoints.find((g) => g.name === 'gear_front');
+    const half = { fighter: 2.2, narrow: 2.9, wide: 4.2 }[model.cfg.kind];
+    const v = new THREE.Vector3(-half, 0, (nose ? nose.p.z : -8) + (model.cfg.kind === 'fighter' ? 1.5 : 3));
+    v.applyQuaternion(quat).add(pos);
+    v.y = this.world.ground(v.x, v.z, _sample).height;
+    return v;
+  }
+
+  private footUi: HTMLElement | null = null;
+
+  /** USE (E) button, and a walk pad on touch screens. */
+  private buildFootUi(): void {
+    const box = document.createElement('div');
+    box.className = 'foot-ui';
+    const pad = document.createElement('div');
+    pad.className = 'walk-pad';
+    const btn = (label: string, cls: string, down: () => void, up: () => void) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn ${cls}`;
+      b.textContent = label;
+      b.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        down();
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => up());
+      return b;
+    };
+    const w = this.input.walk;
+    pad.append(
+      btn('◀', 'wp-l', () => (w.turn = 1), () => (w.turn = 0)),
+      btn('▲', 'wp-u', () => (w.fwd = 1), () => (w.fwd = 0)),
+      btn('▼', 'wp-d', () => (w.fwd = -1), () => (w.fwd = 0)),
+      btn('▶', 'wp-r', () => (w.turn = -1), () => (w.turn = 0)),
+    );
+    const use = btn('USE DOOR (E)', 'primary use-btn', () => this.useDoor(), () => undefined);
+    box.append(pad, use);
+    this.ui.appendChild(box);
+    this.footUi = box;
+  }
+
+  private startFoot(): void {
+    this.endFoot();
+    const p = this.physics;
+    const door = this.doorOf(this.model, p.pos, p.quat);
+    const out = new THREE.Vector3(-1, 0, 0.4).applyQuaternion(p.quat).setY(0).normalize();
+    const at = door.clone().addScaledVector(out, 7 + (this.session ? this.session.slot : 0) * 1.5);
+    const w = new Walker(this.world, this.account.name, at, Math.atan2(-out.x, out.z));
+    this.walker = w;
+    this.scene.add(w.mesh.root);
+    this.rig.snap();
+  }
+
+  private endFoot(): void {
+    if (!this.walker) return;
+    this.walker.mesh.dispose();
+    this.walker = null;
+  }
+
+  /** E: get in (on foot), get out (parked or as co-pilot on the ground). */
+  private useDoor(): void {
+    const p = this.physics;
+    if (this.walker) {
+      const w = this.walker.pos;
+      let best: { id: number; d: number } | null = null;
+      if (!p.crashed) {
+        const d = this.doorOf(this.model, p.pos, p.quat).distanceTo(w);
+        if (d < 8) best = { id: -1, d };
+      }
+      for (const id of this.remote.aircraftIds()) {
+        const ra = this.remote.aircraft(id);
+        if (!ra || !(ra.flags & 4)) continue;
+        const d = this.doorOf(ra.model, ra.pos, ra.quat).distanceTo(w);
+        if (d < 8 && (!best || d < best.d)) best = { id, d };
+      }
+      if (!best) {
+        this.hud.flash('GO TO THE DOOR (LEFT SIDE, BEHIND THE NOSE)', 'caution', 2.5);
+        return;
+      }
+      if (best.id < 0) this.boardOwn(false);
+      else this.boardCrew(best.id);
+      return;
+    }
+    if (this.crewOf >= 0) {
+      const ra = this.remote.aircraft(this.crewOf);
+      if (ra && (!(ra.flags & 4) || ra.vel.length() > 2)) {
+        this.hud.flash('WAIT UNTIL THE AIRCRAFT HAS STOPPED', 'caution', 2.5);
+        return;
+      }
+      this.leaveCrew('');
+      return;
+    }
+    // captain gets out: only on a server, stopped with the parking brake set
+    if (!this.session || !p.onGround || p.vel.length() > 1 || !this.input.parkingBrake || p.crashed) return;
+    if (p.engine !== 'off') {
+      this.hud.flash('SHUT DOWN THE ENGINES (I) TO GET OUT', 'caution', 2.5);
+      return;
+    }
+    this.startFoot();
+    this.hud.flash('ON FOOT · E AT A DOOR TO GET IN', 'info', 3);
+  }
+
+  private boardOwn(silent: boolean): void {
+    this.endFoot();
+    this.input.throttle = 0;
+    this.input.parkingBrake = true;
+    this.rig.snap();
+    if (silent) return;
+    const atStand = this.routeAp && this.physics.vel.length() < 0.5 && this.physics.pos.distanceTo(this.airfields?.stand(this.routeAp, this.session ? this.session.slot : 0)?.position ?? _far) < 5;
+    if (atStand) {
+      this.startGroundOps();
+      this.hud.flash('CAPTAIN · FIRST TOW THE AIRCRAFT OUT WITH THE TRACTOR', 'info', 5);
+    } else {
+      this.hud.flash('CAPTAIN · ENGINES I · PARKING BRAKE .', 'info', 4);
+    }
+  }
+
+  private boardCrew(id: number): void {
+    const ra = this.remote.aircraft(id);
+    if (!ra) return;
+    this.endFoot();
+    this.crewOf = id;
+    this.crewTasks = { flaps: false, gearUp: false, gearDown: false, landed: false };
+    this.crewPrev = { gear: 1, onGround: true, alt: ra.pos.y };
+    this.rig.snap();
+    this.hud.flash(`CO-PILOT · ${ra.name} FLIES · G GEAR · F FLAPS · E LEAVE`, 'info', 6);
+  }
+
+  private leaveCrew(msg: string): void {
+    const ra = this.crewOf >= 0 ? this.remote.aircraft(this.crewOf) : null;
+    for (const cp of this.crewCockpits.values()) cp.root.removeFromParent();
+    this.crewOf = -1;
+    if (ra) {
+      this.startFoot();
+      const d = this.doorOf(ra.model, ra.pos, ra.quat);
+      const out = new THREE.Vector3(-1, 0, 0).applyQuaternion(ra.quat).setY(0).normalize();
+      this.walker?.place(d.addScaledVector(out, 2.5), Math.atan2(-out.x, out.z));
+    } else {
+      this.startFoot();
+    }
+    if (msg) this.hud.flash(msg, 'caution', 4);
+  }
+
+  private crewEye(model: AircraftModel): THREE.Vector3 {
+    _crewEye.copy(model.cockpitEye);
+    if (model.cfg.kind !== 'fighter') _crewEye.x = Math.max(0.5, Math.abs(_crewEye.x));
+    return _crewEye;
+  }
+
+  /** Co-pilot: cockpit for the other aircraft, task tracking, readouts. */
+  private crewFrame(dt: number, ra: ReturnType<RemotePlayers['aircraft']>): void {
+    // pilot side: who rides with us
+    const s = this.session;
+    if (s && !ra) {
+      const names = this.remote.crewOf(s.me).join(', ');
+      if (names !== this.crewKnown) {
+        if (names) this.hud.flash(`CO-PILOT ON BOARD: ${names}`, 'info', 4);
+        this.crewKnown = names;
+      }
+    }
+    if (!ra) return;
+    const ac = ra.model.cfg.id as AcId;
+    let cp = this.crewCockpits.get(ac);
+    if (!cp) {
+      const eye = ra.model.cockpitEye.clone();
+      if (ra.model.cfg.kind !== 'fighter') eye.x = -Math.max(0.5, Math.abs(eye.x));
+      cp = new Cockpit(ra.model.cfg.kind, eye, this.envMap);
+      this.crewCockpits.set(ac, cp);
+    }
+    if (cp.root.parent !== ra.model.root) ra.model.root.add(cp.root);
+    const vs = ra.vel.y;
+    const spd = ra.vel.length();
+    const alt = ra.pos.y;
+    const gear = ra.gear > 0.5 ? 1 : 0;
+    const onGround = !!(ra.flags & 4);
+    const t = this.crewTasks;
+    const flapsSet = ra.flaps > 1;
+    if (!t.flaps && flapsSet) t.flaps = true;
+    if (!t.gearUp && !onGround && gear === 0) t.gearUp = true;
+    if (t.gearUp && !t.gearDown && gear === 1 && !onGround) t.gearDown = true;
+    if (t.gearDown && !t.landed && onGround && spd < 30 && !this.crewPrev.onGround) t.landed = true;
+    if (t.landed && this.crewPrev.onGround === false) this.hud.flash('LANDED · GOOD WORK, CO-PILOT', 'info', 4);
+    this.crewPrev = { gear, onGround, alt };
+    const inCp = this.rig.mode === 'cockpit';
+    const e = new THREE.Euler().setFromQuaternion(ra.quat, 'YXZ');
+    const hdg = wrap360(-e.y * 180 / Math.PI);
+    cp.update(dt, {
+      ias: spd * MS_TO_KT, alt: alt * M_TO_FT, vsi: vs * MS_TO_FPM, hdg, pitch: e.x * 180 / Math.PI, roll: -e.z * 180 / Math.PI,
+      throttle: ra.spool, spool: ra.spool, flaps: ra.flaps, flapsTarget: ra.flaps,
+      gearDown: gear === 1, gearPos: gear, engine: ra.spool > 0.05 ? 'running' : 'off', parkBrake: false,
+      brakes: false, navId: '', navBrg: 0, navDst: 0, g: 1, stall: false,
+    }, inCp);
+  }
+
+  /** Our co-pilot operated something. */
+  private onCrewAction(id: number, a: CrewAction): void {
+    const p = this.physics;
+    if (this.walker || this.crewOf >= 0 || p.crashed) return;
+    const who = this.remote.name(id);
+    let what = '';
+    switch (a) {
+      case 'gear':
+        if (p.toggleGear()) what = p.gearDown ? 'GEAR DOWN' : 'GEAR UP';
+        else what = 'GEAR LOCKED (ON THE GROUND)';
+        break;
+      case 'flaps':
+        p.cycleFlaps();
+        what = `FLAPS ${FLAP_STOPS[p.flapsIndex]}`;
+        break;
+      case 'flapsUp':
+        while (p.flapsIndex > 0) p.cycleFlaps();
+        what = 'FLAPS UP';
+        break;
+      case 'engine':
+        p.toggleEngine();
+        what = 'ENGINES';
+        break;
+      case 'parkBrake':
+        this.input.parkingBrake = !this.input.parkingBrake;
+        what = this.input.parkingBrake ? 'PARKING BRAKE SET' : 'PARKING BRAKE RELEASED';
+        break;
+      default:
+        break;
+    }
+    if (what) this.hud.flash(`${who}: ${what}`, 'info', 2.5);
   }
 
   // ------------------------------------------------------------------ tow tractor
@@ -1158,6 +1472,11 @@ export class Game {
   }
 
   private uiTarget(): UiTarget | null {
+    if (this.walker) {
+      const d = this.doorOf(this.model, this.physics.pos, this.physics.quat);
+      return { x: d.x, y: d.y + 2, z: d.z, label: 'YOUR AIRCRAFT' };
+    }
+    if (this.crewOf >= 0) return null;
     if (this.ground && this.ground.phase !== 'done') {
       const t = this.ground.target(this.physics);
       return { x: t.x, y: this.world.terrain.height(t.x, t.z) + 3, z: t.z, label: this.ground.phase === 'drive' ? 'AIRCRAFT NOSE' : 'TOW HERE' };
@@ -1335,6 +1654,10 @@ export class Game {
         if (e.target === s.me) this.onHitBy(id, e.part, e.speed);
         return;
       }
+      if (e.k === 'crew') {
+        if (e.target === s.me) this.onCrewAction(id, e.a);
+        return;
+      }
       this.remote.event(id, e);
     };
     this.rosterNames = new Map(s.players.map((p) => [p.id, p.name]));
@@ -1350,6 +1673,8 @@ export class Game {
     };
     s.onClosed = (reason) => {
       this.remote.clear();
+      if (this.crewOf >= 0) this.leaveCrew('');
+      if (this.walker) this.boardOwn(true);
       this.chat.system('group', reason || `LEFT SERVER ${s.code}`);
       window.setTimeout(() => this.updateGroupStatus(), 0);
       if (reason) {
@@ -1499,6 +1824,11 @@ export class Game {
     d[11] = r2(p.gearCollapsed ? 0 : p.gearPos); d[12] = r2(p.flapsDeg); d[13] = r2(p.abLevel); d[14] = r2(p.spool);
     d[15] = r2(p.deflection.pitch); d[16] = r2(p.deflection.roll); d[17] = r2(p.deflection.yaw);
     d[18] = (p.crashed ? 1 : 0) | (p.breakup ? 2 : 0) | (p.onGround ? 4 : 0);
+    const w = this.walker;
+    d[19] = w ? 1 : this.crewOf >= 0 ? 2 : 0;
+    d[20] = r2(w ? w.pos.x : 0); d[21] = r2(w ? w.pos.y : 0); d[22] = r2(w ? w.pos.z : 0);
+    d[23] = r4(w ? Math.atan2(Math.sin(w.heading), Math.cos(w.heading)) : 0);
+    d[24] = this.crewOf >= 0 ? this.crewOf : 255;
     s.sendState(d);
   }
 

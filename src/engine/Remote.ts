@@ -3,6 +3,7 @@ import type { AircraftModel, PoseSource } from './Aircraft';
 import type { Body } from './Collision';
 import type { AcId, PlayerInfo, RoomEvent } from '../net/Protocol';
 import { el, Txt, toggleClass } from '../ui/dom';
+import { PersonMesh } from './Walker';
 
 /** Snapshot rate and interpolation delay for other players' aircraft. */
 export const SEND_HZ = 15;
@@ -22,6 +23,10 @@ interface Snap {
   dr: number;
   dy: number;
   flags: number;
+  mode: number;
+  pp: THREE.Vector3;
+  ph: number;
+  ride: number;
 }
 
 export interface RemoteHooks {
@@ -52,6 +57,13 @@ class RemotePlayer implements PoseSource {
   /** came apart (parts are in the local wreckage, or hidden when we joined late) */
   broken = false;
   seen = false;
+  /** crew state from the latest snapshot */
+  mode = 0;
+  ride = 255;
+  readonly personPos = new THREE.Vector3();
+  personHeading = 0;
+  person: PersonMesh | null = null;
+  private lastPP = new THREE.Vector3();
   readonly label: HTMLElement;
   private readonly labelName: Txt;
   private readonly labelDist: Txt;
@@ -103,6 +115,8 @@ class RemotePlayer implements PoseSource {
       this.model.root.removeFromParent();
       this.model = null;
     }
+    this.person?.dispose();
+    this.person = null;
     this.label.remove();
   }
 
@@ -113,6 +127,7 @@ class RemotePlayer implements PoseSource {
       q: new THREE.Quaternion(d[4], d[5], d[6], d[7]).normalize(),
       v: new THREE.Vector3(d[8], d[9], d[10]),
       gear: d[11], flaps: d[12], ab: d[13], spool: d[14], dp: d[15], dr: d[16], dy: d[17], flags: d[18],
+      mode: Math.round(d[19]), pp: new THREE.Vector3(d[20], d[21], d[22]), ph: d[23], ride: Math.round(d[24]),
     };
     if (this.snaps.length && s.t <= this.snaps[this.snaps.length - 1].t) return; // out of order
     this.snaps.push(s);
@@ -138,6 +153,21 @@ class RemotePlayer implements PoseSource {
           break;
         }
       }
+    }
+    // person: interpolate between the same snapshots
+    const sb = a === b ? a : b;
+    this.mode = sb.mode;
+    this.ride = sb.ride;
+    if (a === b || a.mode !== b.mode) {
+      this.personPos.copy(sb.pp);
+      this.personHeading = sb.ph;
+    } else {
+      const k = Math.min(1, Math.max(0, (rt - a.t) / Math.max(1e-3, b.t - a.t)));
+      this.personPos.lerpVectors(a.pp, b.pp, k);
+      let dh = b.ph - a.ph;
+      while (dh > Math.PI) dh -= 2 * Math.PI;
+      while (dh < -Math.PI) dh += 2 * Math.PI;
+      this.personHeading = a.ph + dh * k;
     }
     if (a === b) {
       const ex = Math.min(Math.max(0, rt - a.t), MAX_EXTRAPOLATE);
@@ -184,6 +214,16 @@ class RemotePlayer implements PoseSource {
     b.vel.copy(s.v);
     b.gearDown = s.gear > 0.5;
     return b;
+  }
+
+  updatePerson(dt: number): void {
+    const pm = this.person;
+    if (!pm) return;
+    const sp = dt > 0 ? this.personPos.distanceTo(this.lastPP) / dt : 0;
+    this.lastPP.copy(this.personPos);
+    pm.root.position.copy(this.personPos);
+    pm.root.rotation.set(0, -this.personHeading, 0);
+    pm.animate(dt, sp > 0.3 && sp < 20 ? sp : 0);
   }
 
   latestFlags(): number {
@@ -295,12 +335,22 @@ export class RemotePlayers {
         m.root.visible = has && !p.broken;
         if (has && !p.broken) m.update(p, dt);
       }
-      // name tag
-      let show = has && !p.broken;
+      // the player on foot
+      const onFoot = has && p.mode === 1;
+      if (onFoot && !p.person) {
+        p.person = new PersonMesh(p.name);
+        this.scene.add(p.person.root);
+      }
+      if (p.person) {
+        p.person.root.visible = onFoot;
+        if (onFoot) p.updatePerson(dt);
+      }
+      // name tag (over the person when on foot, hidden while riding as co-pilot)
+      let show = has && !p.broken && p.mode !== 2;
       if (show) {
-        _v.copy(p.pos);
+        _v.copy(onFoot ? p.personPos : p.pos);
         const dist = _v.distanceTo(camera.position);
-        _v.y += m ? m.cfg.chaseHeight * 0.8 : 6;
+        _v.y += onFoot ? 2.3 : m ? m.cfg.chaseHeight * 0.8 : 6;
         _v.project(camera);
         show = _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1 && dist < 60000;
         if (show) {
@@ -336,6 +386,24 @@ export class RemotePlayers {
 
   name(id: number): string {
     return this.players.get(id)?.name ?? `#${id}`;
+  }
+
+  /** Aircraft of another player (for boarding as co-pilot and following it). */
+  aircraft(id: number): { id: number; name: string; model: AircraftModel; pos: THREE.Vector3; quat: THREE.Quaternion; vel: THREE.Vector3; flags: number; spool: number; gear: number; flaps: number } | null {
+    const p = this.players.get(id);
+    if (!p || !p.model || p.broken || !p.seen || !p.snaps.length) return null;
+    const s = p.snaps[p.snaps.length - 1];
+    return { id, name: p.name, model: p.model, pos: p.pos, quat: p.quat, vel: s.v, flags: s.flags, spool: p.spool, gear: p.gearPos, flaps: p.flapsDeg };
+  }
+
+  /** All other players' aircraft that are shown. */
+  aircraftIds(): number[] {
+    return [...this.players.keys()].filter((id) => this.aircraft(id));
+  }
+
+  /** Names of the players riding in `id`'s aircraft as co-pilot. */
+  crewOf(id: number): string[] {
+    return [...this.players.values()].filter((p) => p.mode === 2 && p.ride === id).map((p) => p.name);
   }
 
   /** Positions for the HUD navigation or debugging. */

@@ -686,7 +686,7 @@ export class RoomSession {
         if (m.t !== 'join') return;
         window.clearTimeout(kick);
         if (m.v !== PROTO) {
-          void conn.send({ t: 'deny', reason: 'VERSION MISMATCH, RELOAD THE PAGE' });
+          void conn.send({ t: 'deny', reason: 'RELOAD THE PAGE' });
           window.setTimeout(() => conn.close(), 300);
           return;
         }

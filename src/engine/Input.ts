@@ -45,6 +45,8 @@ export class Input implements ControlInput {
   brakeTouch = false;
   /** parking brake (cockpit knob or the . key) */
   parkingBrake = false;
+  /** on-foot touch pad: forward -1..1, turn left +1 / right -1 */
+  readonly walk = { fwd: 0, turn: 0 };
   sensitivity = 1;
   invertPitch = false;
   /** set by any user gesture; used to unlock audio */
