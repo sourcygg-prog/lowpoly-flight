@@ -96,42 +96,49 @@ export class HomeScreen {
 
   constructor(parent: HTMLElement, h: HomeHandlers) {
     this.h = h;
-    this.root = el('div', 'scrim home hidden', parent);
+    // full-screen menu over the live 3D scene (the aircraft waiting at its stand)
+    this.root = el('div', 'home2 hidden', parent);
     isolate(this.root);
-    const dlg = el('div', 'dialog home-dlg', this.root);
-    const head = el('header', '', dlg);
-    el('span', 'title', head, 'LOW-POLY FLIGHT');
-    const who = el('span', 'acct', head);
+    const top = el('header', 'h2-top', this.root);
+    const brand = el('div', 'h2-brand', top);
+    el('span', 'h2-logo', brand, 'LOW-POLY');
+    el('span', 'h2-logo2', brand, 'FLIGHT');
+    el('span', 'h2-tag', brand, 'RUHR · NRW · 1:1');
+    const who = el('div', 'h2-acct', top);
     const acc = Account.restore();
-    el('span', 'label', who, acc ? `${acc.name}${acc.dev ? ' · DEVELOPER · SAVED ONLINE' : ' · GUEST'}` : '');
-    const out = el('button', 'btn small', who, 'SIGN OUT');
+    el('span', 'h2-av', who, acc ? acc.name[0] : '?');
+    const wt = el('span', 'h2-who', who);
+    el('span', 'nm', wt, acc ? acc.name : 'PILOT');
+    el('span', 'st', wt, acc ? (acc.dev ? 'DEVELOPER · SAVED ONLINE' : 'GUEST') : '');
+    const out = el('button', 'btn small ghost', who, 'SIGN OUT');
     out.type = 'button';
     onTap(out, () => {
       Account.forget();
       location.reload();
     });
-    const body = el('div', 'body', dlg);
 
-    const modes = el('div', 'home-cards', body);
-    const card = (cls: string, title: string, sub: string, key: string, fn: () => void) => {
-      const b = button(modes, `home-card ${cls}`, '', fn);
-      el('span', 'kicker', b, key);
-      el('span', 'ct', b, title);
-      el('span', 'cs', b, sub);
+    const left = el('nav', 'h2-menu', this.root);
+    const item = (cls: string, title: string, sub: string, key: string, fn: () => void) => {
+      const b = button(left, `h2-item ${cls}`, '', fn);
+      el('span', 'bar', b);
+      const t = el('span', 'tx', b);
+      el('span', 'ct', t, title);
+      el('span', 'cs', t, sub);
+      el('span', 'key', b, key);
     };
-    card('c-career', 'CAREER', 'Fly cargo, passenger and special jobs. Earn money, rank up, unlock aircraft.', 'C', () => h.career());
-    card('c-free', 'FREE FLIGHT', 'Any aircraft, any airport. No rules, just the Ruhr from above.', 'ENTER', () => h.singleplayer());
-    card('c-multi', 'MULTIPLAYER', 'Private servers with friends, live chat and mid-air collisions.', 'M', () => h.multiplayer());
+    item('i-free', 'FREE FLIGHT', 'Any aircraft, any airport, the Ruhr from above', 'ENTER', () => h.singleplayer());
+    item('i-career', 'CAREER', 'Cargo, passenger and special jobs · rank up', 'C', () => h.career());
+    item('i-multi', 'MULTIPLAYER', 'Walk to your plane, fly with a co-pilot', 'M', () => h.multiplayer());
+    item('i-set', 'SETTINGS', 'Graphics, controls, sound', '', () => h.settings());
 
-    const sec = el('div', 'section', body);
-    el('div', 'label', sec, 'AIRCRAFT FOR FREE FLIGHT');
-    this.seg = el('div', 'seg', sec);
-    this.online = el('div', 'online-box', body);
-    this.credit = el('p', 'credit', body, '');
+    const right = el('aside', 'h2-side', this.root);
+    el('div', 'h2-h', right, 'AIRCRAFT');
+    this.seg = el('div', 'h2-planes', right);
+    this.online = el('div', 'online-box h2-online', right);
 
-    const foot = el('footer', '', dlg);
-    el('span', 'label', foot, 'IPAD: KEYBOARD + TOUCH');
-    button(foot, 'small', 'SETTINGS', () => h.settings());
+    const foot = el('footer', 'h2-foot', this.root);
+    this.credit = el('p', 'credit', foot, '');
+    el('span', 'label', foot, 'KEYBOARD · MOUSE · TOUCH');
     window.addEventListener('keydown', this.onKey);
   }
 
@@ -143,8 +150,12 @@ export class HomeScreen {
     this.seg.replaceChildren();
     const btns: HTMLButtonElement[] = [];
     for (const id of Object.keys(AIRCRAFT) as AircraftId[]) {
-      const b = el('button', id === aircraft ? 'sel' : '', this.seg, AIRCRAFT[id].short);
+      const c = AIRCRAFT[id];
+      const b = el('button', `h2-plane${id === aircraft ? ' sel' : ''}`, this.seg);
       b.type = 'button';
+      el('span', 'pn', b, c.short);
+      el('span', 'pf', b, c.name);
+      el('span', 'ps', b, `${c.kind === 'fighter' ? 'JET FIGHTER' : c.kind === 'narrow' ? 'NARROW-BODY' : 'WIDE-BODY'} · ${Math.round(c.wingSpan)} M SPAN · ${Math.round(c.mass / 1000)} T`);
       btns.push(b);
       onTap(b, () => {
         btns.forEach((x) => toggleClass(x, 'sel', x === b));

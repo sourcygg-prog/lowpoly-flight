@@ -698,6 +698,7 @@ export class Game {
       c.roll = 0;
       c.yaw = 0;
     }
+    const showPlay = this.started && !this.menu.isOpen && !this.mpScreen?.visible;
     const notPilot = !!this.walker || this.crewOf >= 0;
     if (notPilot) {
       // own aircraft stays parked while we walk around or ride along
@@ -708,9 +709,9 @@ export class Game {
       c.brakes = true;
       if (this.walker && !this.paused && this.started && !this.menu.isOpen) this.walker.update(dt, input);
     }
-    document.body.classList.toggle('on-foot', !!this.walker);
+    document.body.classList.toggle('on-foot', !!this.walker && showPlay);
     if ((this.walker || this.crewOf >= 0) && !this.footUi) this.buildFootUi();
-    document.body.classList.toggle('crew-seat', this.crewOf >= 0);
+    document.body.classList.toggle('crew-seat', this.crewOf >= 0 && showPlay);
 
     if (this.replay.active) {
       this.replayFrame(dt);
@@ -718,7 +719,7 @@ export class Game {
     }
 
     const towing = this.ground && this.ground.phase !== 'done';
-    document.body.classList.toggle('tug-phase', !!towing);
+    document.body.classList.toggle('tug-phase', !!towing && showPlay);
     if (this.ground) {
       this.ground.update(dt, input, p, this.paused || !this.started);
       const msg = this.ground.takeMessage();
@@ -799,7 +800,7 @@ export class Game {
         eye = this.crewEye(crewAc.model);
       }
     }
-    if (towing && this.ground) {
+    if (towing && this.ground && this.started) {
       if (this.ground.phase === 'drive') {
         // follow the tractor
         focus = this.ground.tug.position;

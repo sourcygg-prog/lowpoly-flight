@@ -186,3 +186,10 @@ src/engine/        Physik, Schaden, Wrackteile, Effekte, Replay, Rendering, Kame
 src/net/           Multiplayer: Protokoll, Freunde, private Server (PeerJS)
 src/ui/            Home-Screen, Multiplayer-Menü, HUD, Touch-Bedienung, Menü, Dialoge
 ```
+
+## Neu (Dezember 2026)
+
+- **Schlepper am Gate:** Beim Start an einem Stand fährst du zuerst den Flugzeugschlepper (W A S D) zum Bugfahrwerk, ziehst das Flugzeug aus der Parkposition und löst die Schleppstange mit **E**. Danach führen blaue Linie und Pfeile zur Startbahn. `SKIP PUSHBACK` macht das automatisch.
+- **Multiplayer zu Fuß:** Auf einem Server spawnst du als Person neben deinem Flugzeug (W/S laufen, A/D drehen, Shift rennen). An der Tür (links hinter der Nase) **E**: dein eigenes Flugzeug = Kapitän, das eines Freundes = Co-Pilot.
+- **Co-Pilot:** sitzt rechts im Cockpit des Freundes, bedient Fahrwerk (G), Klappen (F), Triebwerke (I) und Parkbremse (.) für den Piloten und hat eigene Aufgaben. Aussteigen mit E, wenn das Flugzeug steht.
+- **Neues Hauptmenü** im Stil eines modernen Flugsimulators.
