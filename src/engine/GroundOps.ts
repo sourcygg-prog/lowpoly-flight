@@ -3,6 +3,7 @@ import type { Objective } from './Career';
 import type { FlightPhysics } from './FlightPhysics';
 import type { Input } from './Input';
 import { clamp } from './math';
+import { TUG_LEN, makeTug, rollWheels, type Vehicle } from './Vehicles';
 import type { Terrain } from './Terrain';
 
 /**
@@ -20,50 +21,6 @@ import type { Terrain } from './Terrain';
 export type GroundPhase = 'drive' | 'tow' | 'done';
 
 const BAR = 4.0; // tow bar length, metres
-const TUG_LEN = 5.2;
-
-function tractor(): THREE.Group {
-  const g = new THREE.Group();
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.6, metalness: 0.1 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.8 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x223744, roughness: 0.2, metalness: 0.5 });
-  const stripe = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.7 });
-  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    b.position.set(x, y, z);
-    b.castShadow = true;
-    g.add(b);
-    return b;
-  };
-  // low chassis, cab at the back, bumpers; forward is -z
-  box(2.4, 0.7, TUG_LEN, yellow, 0, 0.75, 0);
-  box(2.3, 0.15, TUG_LEN - 0.2, stripe, 0, 1.12, 0);
-  box(1.9, 1.1, 1.5, yellow, 0, 1.75, 1.2);
-  box(1.8, 0.7, 0.05, glass, 0, 1.9, 0.43);
-  box(0.05, 0.7, 1.3, glass, 0.95, 1.9, 1.2);
-  box(0.05, 0.7, 1.3, glass, -0.95, 1.9, 1.2);
-  box(2.5, 0.35, 0.25, dark, 0, 0.55, -TUG_LEN / 2);
-  box(2.5, 0.35, 0.25, dark, 0, 0.55, TUG_LEN / 2);
-  // beacon
-  const bea = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.2, 10), new THREE.MeshBasicMaterial({ color: 0xff8a00 }));
-  bea.position.set(0, 2.4, 1.2);
-  bea.name = 'beacon';
-  g.add(bea);
-  for (const [x, z] of [[-1.15, -1.7], [1.15, -1.7], [-1.15, 1.7], [1.15, 1.7]]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.45, 16), dark);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(x, 0.5, z);
-    w.castShadow = true;
-    g.add(w);
-  }
-  // tow bar (shown when connected), from the hitch at the back
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, BAR), new THREE.MeshStandardMaterial({ color: 0xd9d9d9, roughness: 0.4, metalness: 0.6 }));
-  bar.position.set(0, 0.6, TUG_LEN / 2 + BAR / 2);
-  bar.name = 'bar';
-  bar.visible = false;
-  g.add(bar);
-  return g;
-}
 
 function arrow(): THREE.Group {
   const g = new THREE.Group();
@@ -83,6 +40,7 @@ function arrow(): THREE.Group {
 export class GroundOps {
   readonly root = new THREE.Group();
   readonly tug: THREE.Group;
+  readonly veh: Vehicle;
   phase: GroundPhase = 'drive';
   private readonly marker: THREE.Group;
   private speed = 0;
@@ -108,7 +66,8 @@ export class GroundOps {
     this.main.y = 0;
     this.yOff = p.pos.y - terrain.height(p.pos.x, p.pos.z);
     this.start.copy(p.pos);
-    this.tug = tractor();
+    this.veh = makeTug();
+    this.tug = this.veh.root;
     this.root.add(this.tug);
     this.marker = arrow();
     this.root.add(this.marker);
@@ -166,8 +125,8 @@ export class GroundOps {
     if (!force && !(this.phase === 'tow' && this.canRelease)) return false;
     this.phase = 'done';
     this.marker.visible = false;
-    (this.tug.getObjectByName('bar') as THREE.Object3D).visible = false;
-    this.message = 'TOW BAR RELEASED · START ENGINES (I) AND TAXI';
+    this.veh.bar.visible = false;
+    this.message = 'TOW BAR RELEASED · START ENGINES (I) AND FOLLOW THE YELLOW CAR';
     return true;
   }
 
@@ -182,8 +141,7 @@ export class GroundOps {
   update(dt: number, input: Input, p: FlightPhysics, paused: boolean): void {
     this.time += dt;
     const bob = Math.sin(this.time * 4) * 0.5;
-    const beacon = this.tug.getObjectByName('beacon') as THREE.Mesh;
-    (beacon.material as THREE.MeshBasicMaterial).color.setHex(Math.sin(this.time * 9) > 0 ? 0xff8a00 : 0x5a2a00);
+    this.veh.beacon.color.setHex(Math.sin(this.time * 9) > 0 ? 0xff8a00 : 0x5a2a00);
     if (this.phase === 'done' || paused) {
       this.marker.visible = this.phase !== 'done';
       return;
@@ -210,6 +168,7 @@ export class GroundOps {
     this.tug.position.z += fz * this.speed * dt;
     this.tug.position.y = this.terrain.height(this.tug.position.x, this.tug.position.z);
     this.tug.rotation.y = -this.heading;
+    rollWheels(this.veh, this.speed * dt);
 
     const hitch = this.tug.position.clone().setY(0).addScaledVector(new THREE.Vector3(fx, 0, fz), -TUG_LEN / 2);
     if (this.phase === 'drive') {
@@ -223,7 +182,7 @@ export class GroundOps {
         this.phase = 'tow';
         this.speed = 0;
         this.placeTugAtBar(p);
-        (this.tug.getObjectByName('bar') as THREE.Object3D).visible = true;
+        this.veh.bar.visible = true;
         this.message = 'TOW BAR CONNECTED · DRIVE FORWARD TO TOW (W)';
         const f = this.fwd(p);
         this.towGoalV.copy(this.start).setY(0).addScaledVector(f, 65);
@@ -272,6 +231,13 @@ export class GroundOps {
     this.tug.position.set(c.x, this.terrain.height(c.x, c.z), c.z);
     this.heading = Math.atan2(f.x, -f.z);
     this.tug.rotation.y = -this.heading;
+  }
+
+  /** Hands the tractor over (it becomes the FOLLOW ME car) and removes the rest. */
+  releaseVehicle(): Vehicle {
+    this.root.remove(this.tug);
+    this.dispose();
+    return this.veh;
   }
 
   dispose(): void {

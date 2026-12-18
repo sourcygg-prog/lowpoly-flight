@@ -1085,7 +1085,7 @@ export class Cockpit {
         for (const bx of [mx - 0.11, mx + 0.11]) this.box(0.014, 0.014, 0.01, M.knob, bx, -0.07 + k * 0.035, 0.012, panel);
       }
     }
-    this.box(0.56, 0.06, 0.24, M.glare, 0, yTop + 0.02, zP + 0.06);
+    this.box(0.56, 0.05, 0.1, M.glare, 0, yTop + 0.02, zP - 0.01);
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.16), new THREE.MeshBasicMaterial({ color: 0x9fe8b0, transparent: true, opacity: 0.1, depthWrite: false, fog: false }));
     glass.position.set(0, yTop + 0.13, zP + 0.07);
     glass.rotation.x = -20 * DEG;

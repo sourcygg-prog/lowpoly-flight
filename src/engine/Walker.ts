@@ -20,18 +20,28 @@ function hashColor(name: string): number {
 
 export class PersonMesh {
   readonly root = new THREE.Group();
-  private readonly legL: THREE.Object3D;
-  private readonly legR: THREE.Object3D;
+  private readonly body = new THREE.Group();
+  private readonly thighL: THREE.Object3D;
+  private readonly thighR: THREE.Object3D;
+  private readonly shinL: THREE.Object3D;
+  private readonly shinR: THREE.Object3D;
   private readonly armL: THREE.Object3D;
   private readonly armR: THREE.Object3D;
+  private readonly foreL: THREE.Object3D;
+  private readonly foreR: THREE.Object3D;
   private phase = 0;
 
   constructor(name: string) {
-    const shirt = new THREE.MeshStandardMaterial({ color: hashColor(name), roughness: 0.8 });
-    const vest = new THREE.MeshStandardMaterial({ color: 0xd8f238, roughness: 0.6, emissive: 0x222a00 });
-    const pants = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.9 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xd9a77f, roughness: 0.8 });
-    const shoe = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+    const std = (c: number, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+    const shirt = std(hashColor(name));
+    const vest = new THREE.MeshStandardMaterial({ color: 0xd4ef2a, roughness: 0.55, emissive: 0x1d2400 });
+    const refl = new THREE.MeshStandardMaterial({ color: 0xe8ecef, roughness: 0.25, metalness: 0.5, emissive: 0x303030 });
+    const pants = std(0x232a36, 0.9);
+    const skin = std(0xc99474, 0.7);
+    const hair = std(0x2a1d14, 0.95);
+    const shoe = std(0x151515, 0.6);
+    const eye = new THREE.MeshBasicMaterial({ color: 0x1a1a1a });
+    this.root.add(this.body);
     const add = (geo: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, x: number, y: number, z: number) => {
       const o = new THREE.Mesh(geo, m);
       o.position.set(x, y, z);
@@ -39,42 +49,89 @@ export class PersonMesh {
       parent.add(o);
       return o;
     };
-    const limb = (x: number, y: number) => {
+    const pivot = (parent: THREE.Object3D, x: number, y: number, z = 0) => {
       const g = new THREE.Group();
-      g.position.set(x, y, 0);
-      this.root.add(g);
+      g.position.set(x, y, z);
+      parent.add(g);
       return g;
     };
-    this.legL = limb(-0.12, 0.92);
-    this.legR = limb(0.12, 0.92);
-    for (const l of [this.legL, this.legR]) {
-      add(new THREE.BoxGeometry(0.17, 0.86, 0.2), pants, l, 0, -0.43, 0);
-      add(new THREE.BoxGeometry(0.18, 0.1, 0.3), shoe, l, 0, -0.88, -0.05);
+    // legs: thigh and shin with a knee, rounded shoe
+    const leg = (x: number): [THREE.Object3D, THREE.Object3D] => {
+      const th = pivot(this.body, x, 0.93);
+      add(new THREE.CapsuleGeometry(0.075, 0.3, 4, 10), pants, th, 0, -0.21, 0);
+      const sh = pivot(th, 0, -0.44);
+      add(new THREE.CapsuleGeometry(0.062, 0.3, 4, 10), pants, sh, 0, -0.2, 0);
+      const f = add(new THREE.CapsuleGeometry(0.055, 0.16, 4, 8), shoe, sh, 0, -0.43, -0.05);
+      f.rotation.x = Math.PI / 2;
+      f.scale.set(1.1, 1, 0.75);
+      return [th, sh];
+    };
+    [this.thighL, this.shinL] = leg(-0.1);
+    [this.thighR, this.shinR] = leg(0.1);
+    // pelvis and torso (lathe: waist to shoulders), hi-vis vest with reflective bands
+    const pel = add(new THREE.CapsuleGeometry(0.13, 0.08, 4, 12), pants, this.body, 0, 0.97, 0);
+    pel.rotation.z = Math.PI / 2;
+    pel.scale.set(1, 1, 0.75);
+    const torsoProf = [
+      new THREE.Vector2(0.0, 0),
+      new THREE.Vector2(0.15, 0.0),
+      new THREE.Vector2(0.15, 0.12),
+      new THREE.Vector2(0.17, 0.28),
+      new THREE.Vector2(0.19, 0.4),
+      new THREE.Vector2(0.17, 0.47),
+      new THREE.Vector2(0.06, 0.52),
+      new THREE.Vector2(0.0, 0.52),
+    ];
+    const torso = add(new THREE.LatheGeometry(torsoProf, 14), shirt, this.body, 0, 1.0, 0);
+    torso.scale.set(1.1, 1, 0.68);
+    const vestProf = torsoProf.slice(1, 6).map((v) => new THREE.Vector2(v.x + 0.012, v.y));
+    const vestM = add(new THREE.LatheGeometry(vestProf, 14), vest, this.body, 0, 1.0, 0);
+    vestM.scale.set(1.1, 1, 0.68);
+    for (const y of [1.14, 1.3]) {
+      const band = add(new THREE.CylinderGeometry(0.178, 0.17, 0.035, 14, 1, true), refl, this.body, 0, y, 0);
+      band.scale.set(1.12, 1, 0.7);
     }
-    add(new THREE.BoxGeometry(0.44, 0.6, 0.26), shirt, this.root, 0, 1.22, 0);
-    add(new THREE.BoxGeometry(0.46, 0.34, 0.28), vest, this.root, 0, 1.3, 0);
-    add(new THREE.SphereGeometry(0.13, 12, 10), skin, this.root, 0, 1.7, 0);
-    // cap
-    const cap = add(new THREE.CylinderGeometry(0.14, 0.14, 0.07, 12), pants, this.root, 0, 1.8, 0);
-    cap.scale.set(1, 1, 1.15);
-    this.armL = limb(-0.29, 1.48);
-    this.armR = limb(0.29, 1.48);
-    for (const a of [this.armL, this.armR]) {
-      add(new THREE.BoxGeometry(0.12, 0.6, 0.14), shirt, a, 0, -0.3, 0);
-      add(new THREE.SphereGeometry(0.06, 8, 6), skin, a, 0, -0.62, 0);
-    }
+    // neck, head with hair, eyes and nose
+    add(new THREE.CylinderGeometry(0.045, 0.05, 0.08, 10), skin, this.body, 0, 1.55, 0);
+    const head = pivot(this.body, 0, 1.67);
+    add(new THREE.SphereGeometry(0.1, 16, 12), skin, head, 0, 0, 0).scale.set(0.9, 1.12, 1.0);
+    add(new THREE.SphereGeometry(0.104, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hair, head, 0, 0.02, 0.012).scale.set(0.92, 1.12, 1.02);
+    for (const ex of [-0.035, 0.035]) add(new THREE.SphereGeometry(0.012, 6, 4), eye, head, ex, 0.015, -0.088);
+    add(new THREE.ConeGeometry(0.016, 0.04, 6), skin, head, 0, -0.01, -0.1).rotation.x = -Math.PI / 2;
+    // arms: upper arm, forearm with elbow, hand
+    const arm = (x: number): [THREE.Object3D, THREE.Object3D] => {
+      const up = pivot(this.body, x, 1.44);
+      add(new THREE.CapsuleGeometry(0.052, 0.2, 4, 8), shirt, up, 0, -0.14, 0);
+      const fo = pivot(up, 0, -0.29);
+      add(new THREE.CapsuleGeometry(0.044, 0.18, 4, 8), shirt, fo, 0, -0.12, 0);
+      add(new THREE.SphereGeometry(0.048, 8, 6), skin, fo, 0, -0.27, 0).scale.set(0.8, 1.15, 0.6);
+      return [up, fo];
+    };
+    [this.armL, this.foreL] = arm(-0.235);
+    [this.armR, this.foreR] = arm(0.235);
+    this.armL.rotation.z = -0.06;
+    this.armR.rotation.z = 0.06;
   }
 
-  /** Swings arms and legs for the given ground speed. */
+  /** Walk cycle for the given ground speed (m/s). */
   animate(dt: number, speed: number): void {
-    const s = Math.min(1, Math.abs(speed) / RUN);
-    this.phase += dt * (3 + Math.abs(speed) * 2.2) * Math.sign(speed || 1);
-    const amp = speed === 0 ? 0 : 0.35 + s * 0.45;
-    const a = Math.sin(this.phase) * amp;
-    this.legL.rotation.x = a;
-    this.legR.rotation.x = -a;
-    this.armL.rotation.x = -a * 0.8;
-    this.armR.rotation.x = a * 0.8;
+    const v = Math.abs(speed);
+    const s = Math.min(1, v / RUN);
+    this.phase += dt * (2.2 + v * 2.0) * (speed < 0 ? -1 : 1);
+    const amp = v < 0.05 ? 0 : 0.32 + s * 0.38;
+    const a = Math.sin(this.phase);
+    this.thighL.rotation.x = a * amp;
+    this.thighR.rotation.x = -a * amp;
+    // knees bend on the swing (leg moving forward)
+    this.shinL.rotation.x = -Math.max(0, Math.cos(this.phase)) * amp * 1.3;
+    this.shinR.rotation.x = -Math.max(0, -Math.cos(this.phase)) * amp * 1.3;
+    this.armL.rotation.x = -a * amp * 0.8;
+    this.armR.rotation.x = a * amp * 0.8;
+    const elbow = -0.15 - s * 0.9;
+    this.foreL.rotation.x = v < 0.05 ? -0.1 : elbow;
+    this.foreR.rotation.x = v < 0.05 ? -0.1 : elbow;
+    this.body.position.y = amp ? Math.abs(Math.cos(this.phase)) * 0.03 * (0.5 + s) : 0;
+    this.body.rotation.x = s * 0.12;
   }
 
   dispose(): void {

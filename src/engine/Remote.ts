@@ -83,6 +83,10 @@ class RemotePlayer implements PoseSource {
   }
 
   labelDistSet(m: number): void {
+    if (this.mode === 1) {
+      this.labelDist.set('');
+      return;
+    }
     const nm = m / 1852;
     this.labelDist.set(nm < 10 ? `${nm.toFixed(1)} NM` : `${Math.round(nm)} NM`);
   }

@@ -68,6 +68,11 @@ export interface AirportSite {
   hold: THREE.Vector3;
   /** taxi route from the apron to the holding point (world x/z, for the guidance line) */
   route: THREE.Vector3[];
+  /** line-up point at the start of the runway, facing the take-off direction */
+  lineup: THREE.Vector3;
+  lineupQ: THREE.Quaternion;
+  /** runway name for the take-off direction, e.g. "06" */
+  rwy: string;
 }
 
 function canvasTex(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -92,6 +97,7 @@ export class Airports {
   private readonly terrain: Terrain;
   private readonly mats: Record<string, THREE.Material>;
   private readonly routeLine: THREE.Mesh;
+  private readonly greens: THREE.InstancedMesh;
   private readonly statics: { site: AirportSite; stand: Stand; kind: 'a320' | 'b747' }[] = [];
 
   constructor(world: World, city: City) {
@@ -158,6 +164,13 @@ export class Airports {
     this.routeLine = new THREE.Mesh(new THREE.BufferGeometry(), route);
     this.routeLine.visible = false;
     this.root.add(this.routeLine);
+    // green taxiway centre-line lights along the route ("follow the greens")
+    const lg = new THREE.SphereGeometry(0.32, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+    this.greens = new THREE.InstancedMesh(lg, new THREE.MeshBasicMaterial({ color: 0x39ff6a, fog: false }), 600);
+    this.greens.count = 0;
+    this.greens.frustumCulled = false;
+    this.greens.visible = false;
+    this.root.add(this.greens);
 
     const all = world.airports;
     for (const ap of all) this.extendRunway(ap, world, city);
@@ -246,7 +259,15 @@ export class Airports {
     this.strip(g, null, P(0, apronV0 + 20), F, apronU * 2 - 20, 0.3, 'yellow', 'mark');
 
     // ---- stands with lead-in lines; aircraft park nose out (toward the taxiway)
-    const site: AirportSite = { ap, stands: [], hold: P(-len / 2 + tw / 2, ap.runways[0].width / 2 + 52), route: [] };
+    // departure end: where World.runwayStart puts a runway start (take-off along ap.headingDeg)
+    const rs = world.runwayStart(ap, 70);
+    const dirU = (rs.position.x - F.cx) * F.fx + (rs.position.z - F.cz) * F.fz < 0 ? -1 : 1;
+    const uEnd = dirU * (len / 2 - tw / 2);
+    const hdg = Math.round(((ap.headingDeg % 360) + 360) % 360 / 10) || 36;
+    const site: AirportSite = {
+      ap, stands: [], hold: P(uEnd, ap.runways[0].width / 2 + 52), route: [],
+      lineup: rs.position.clone(), lineupQ: rs.quaternion.clone(), rwy: String(hdg).padStart(2, '0'),
+    };
     const n = Math.min(L.stands, Math.floor((apronU * 2 - 40) / L.standGap));
     const standOff = ap.kind === 'hub' ? 125 : ap.kind === 'regional' ? 112 : 55;
     const yaw = Math.atan2(-F.rx, -F.rz); // facing -side (toward the runway)
@@ -269,11 +290,18 @@ export class Airports {
       });
     }
     // taxi route: stand row → apron lane → taxiway → departure end → holding point
+    // ... → onto the runway centre line → line-up point, then a stretch down the runway
     const r0 = P(0, apronV0 + 20);
-    const r1 = P(-apronU + 10, apronV0 + 20);
-    const r2 = P(-apronU + 10, L.taxiOff);
-    const r3 = P(-len / 2 + tw / 2, L.taxiOff);
-    site.route = [r0, r1, r2, r3, site.hold];
+    const r1 = P(dirU * (apronU - 10), apronV0 + 20);
+    const r2 = P(dirU * (apronU - 10), L.taxiOff);
+    const r3 = P(uEnd, L.taxiOff);
+    const entry = P(uEnd, 0);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(rs.quaternion);
+    const roll = rs.position.clone().addScaledVector(fwd, 120);
+    roll.y = 0;
+    const lu = rs.position.clone();
+    lu.y = 0;
+    site.route = [r0, r1, r2, r3, site.hold, entry, lu, roll];
     this.sites.set(ap.id, site);
 
     // ---- terminal with glass front and jet bridges
@@ -581,6 +609,7 @@ export class Airports {
     const site = id ? this.sites.get(id) : null;
     if (!site) {
       this.routeLine.visible = false;
+      this.greens.visible = false;
       return;
     }
     const pts = from ? [from.clone(), ...site.route] : site.route;
@@ -636,5 +665,26 @@ export class Airports {
     this.routeLine.geometry.dispose();
     this.routeLine.geometry = geo;
     this.routeLine.visible = true;
+    // lights every 12 m along the whole route
+    const m = new THREE.Matrix4();
+    let n = 0;
+    let carry = 6;
+    for (let i = 0; i + 1 < pts.length && n < 600; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      let d = carry;
+      for (; d < len && n < 600; d += 12) {
+        const x = a.x + ((b.x - a.x) * d) / len;
+        const z = a.z + ((b.z - a.z) * d) / len;
+        m.makeTranslation(x, this.terrain.height(x, z) + 0.45, z);
+        this.greens.setMatrixAt(n, m);
+        n += 1;
+      }
+      carry = d - len;
+    }
+    this.greens.count = n;
+    this.greens.instanceMatrix.needsUpdate = true;
+    this.greens.visible = true;
   }
 }

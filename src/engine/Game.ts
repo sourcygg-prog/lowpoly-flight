@@ -12,6 +12,7 @@ import { COCKPIT_LAYER, Cockpit, type CockpitAction } from './Cockpit';
 import { Airports } from './Airports';
 import { GroundOps } from './GroundOps';
 import { Walker } from './Walker';
+import { FollowMe } from './Vehicles';
 import type { Account } from '../net/Account';
 import { CITY_QUALITY } from './City';
 import { Effects } from './Effects';
@@ -104,6 +105,8 @@ export class Game {
   private crewPrev = { gear: 1, onGround: true, alt: 0 };
   private crewTasks = { flaps: false, gearUp: false, gearDown: false, landed: false };
   private tugUi: HTMLElement | null = null;
+  /** yellow car leading the aircraft from the apron to the runway */
+  private follow: FollowMe | null = null;
   /** airport whose taxi route is shown while on the ground */
   private routeAp: string | null = null;
   private last = 0;
@@ -468,6 +471,7 @@ export class Game {
 
   private spawn(id: string): void {
     this.endGroundOps(true);
+    this.endFollow();
     this.endFoot();
     this.crewOf = -1;
     this.routeAp = null;
@@ -726,6 +730,12 @@ export class Game {
       const msg = this.ground.takeMessage();
       if (msg) this.hud.flash(msg, 'info', 4);
       if (this.ground.phase === 'done') this.endGroundOps(false);
+    }
+    if (this.follow && !this.paused) {
+      this.follow.update(dt, p.pos);
+      const fm = this.follow.takeMessage();
+      if (fm) this.hud.flash(fm, 'info', 6);
+      if (this.follow.done || (!p.onGround && p.agl > 5)) this.endFollow();
     }
     if (!this.paused && !this.switching && !towing) {
       p.update(dt, c, this.world);
@@ -1502,11 +1512,30 @@ export class Game {
       g.dispose();
       return;
     }
-    // leave the tractor parked where it is for a while, then remove it
-    window.setTimeout(() => g.dispose(), 60000);
     this.input.parkingBrake = false;
     this.rig.snap();
-    if (this.routeAp) this.airfields?.showRoute(this.routeAp, this.physics.pos);
+    const site = this.routeAp ? this.airfields?.sites.get(this.routeAp) : undefined;
+    if (site && this.routeAp) {
+      // the tractor becomes the FOLLOW ME car and leads the way to the runway
+      this.airfields?.showRoute(this.routeAp, this.physics.pos);
+      this.endFollow();
+      const v = g.releaseVehicle();
+      this.scene.add(v.root);
+      this.follow = new FollowMe(v, this.world.terrain, [this.physics.pos.clone(), ...site.route]);
+    } else {
+      g.dispose();
+    }
+  }
+
+  private endFollow(): void {
+    const f = this.follow;
+    if (!f) return;
+    this.follow = null;
+    f.v.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.geometry.dispose();
+    });
+    f.v.root.removeFromParent();
   }
 
   /** R / reset / crash dialog: restart the job in career, otherwise the chosen airport. */
@@ -1538,11 +1567,13 @@ export class Game {
     const site = this.routeAp ? this.airfields?.sites.get(this.routeAp) : undefined;
     if (site) {
       const pos = this.model.root.position;
-      if (!this.physics.onGround || Math.hypot(site.hold.x - pos.x, site.hold.z - pos.z) < 40) {
+      const lu = site.lineup;
+      if (!this.physics.onGround || this.physics.vel.length() > 45) {
         this.routeAp = null;
         this.airfields?.showRoute(null);
       } else {
-        return { x: site.hold.x, y: this.world.terrain.height(site.hold.x, site.hold.z) + 8, z: site.hold.z, label: `HOLD SHORT RWY ${site.ap.designator.split('/')[0]}` };
+        const near = Math.hypot(lu.x - pos.x, lu.z - pos.z) < 30;
+        return { x: lu.x, y: lu.y + 8, z: lu.z, label: near ? `RWY ${site.rwy} · TAKE OFF` : `RWY ${site.rwy} · LINE UP` };
       }
     }
     const ms = this.mission;
