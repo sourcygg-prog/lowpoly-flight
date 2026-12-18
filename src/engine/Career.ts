@@ -187,12 +187,26 @@ export class Career {
     this.save();
   }
 
-  private makeJob(kind: JobKind, r: () => number, n: number): Job | null {
-    const ac: AircraftId = kind === 'heavy' ? 'b747' : kind === 'recon' || kind === 'lowpass' ? 'f15e' : r() < 0.75 ? 'a320' : 'b747';
+  /** Three jobs that start where a multiplayer crew is right now, for their aircraft. */
+  crewJobs(fromId: string, ac: AircraftId): Job[] {
+    const from = this.airport(fromId);
+    if (!from) return [];
+    const r = rng((Date.now() >>> 0) ^ 0x5bd1e995);
+    const kinds: JobKind[] = ac === 'f15e' ? ['recon', 'lowpass', 'recon'] : ac === 'b747' ? ['heavy', 'passenger', 'cargo'] : ['passenger', 'cargo', 'ferry'];
+    const out: Job[] = [];
+    for (let i = 0; i < 12 && out.length < 3; i += 1) {
+      const j = this.makeJob(kinds[out.length], r, 100 + i, { from, ac });
+      if (j && !out.some((o) => o.to === j.to && o.kind === j.kind)) out.push({ ...j, id: `crew-${Date.now().toString(36)}-${i}`, rank: 0 });
+    }
+    return out;
+  }
+
+  private makeJob(kind: JobKind, r: () => number, n: number, force?: { from: Airport; ac: AircraftId }): Job | null {
+    const ac: AircraftId = force ? force.ac : kind === 'heavy' ? 'b747' : kind === 'recon' || kind === 'lowpass' ? 'f15e' : r() < 0.75 ? 'a320' : 'b747';
     if (kind === 'ferry' && ac === 'b747' && r() < 0.5) return null;
     const ok = this.airports.filter((a) => a.runwayLength >= MIN_RUNWAY[ac]);
     if (ok.length === 0) return null;
-    const from = ok[Math.floor(r() * ok.length)];
+    const from = force ? force.from : ok[Math.floor(r() * ok.length)];
     const id = `${this.profile.seed.toString(36)}-${n}`;
     const rank = Math.max(AIRCRAFT_RANK[ac], kind === 'lowpass' ? 2 : 0);
 

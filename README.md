@@ -193,3 +193,5 @@ src/ui/            Home-Screen, Multiplayer-Menü, HUD, Touch-Bedienung, Menü, 
 - **Multiplayer zu Fuß:** Auf einem Server spawnst du als Person neben deinem Flugzeug (W/S laufen, A/D drehen, Shift rennen). An der Tür (links hinter der Nase) **E**: dein eigenes Flugzeug = Kapitän, das eines Freundes = Co-Pilot.
 - **Co-Pilot:** sitzt rechts im Cockpit des Freundes, bedient Fahrwerk (G), Klappen (F), Triebwerke (I) und Parkbremse (.) für den Piloten und hat eigene Aufgaben. Aussteigen mit E, wenn das Flugzeug steht.
 - **Neues Hauptmenü** im Stil eines modernen Flugsimulators.
+- **Crew Jobs im Multiplayer:** Als Kapitän auf einem Server **J** (oder Button `CREW JOBS`) drücken, wenn du am Boden stehst: drei Aufträge ab dem aktuellen Flughafen. Der Co-Pilot sieht die Schritte live mit, Geld und XP landen im Karriere-Profil.
+- **SKIP TO RUNWAY:** stellt dich direkt auf die Startbahn, ausgerichtet zum Start.

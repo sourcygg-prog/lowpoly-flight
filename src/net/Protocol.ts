@@ -128,7 +128,9 @@ export type RoomEvent =
   /** mid-air collision: `target` lost (or broke at) `part` */
   | { k: 'hit'; target: number; part: string; speed: number }
   /** co-pilot operates something in `target`'s aircraft */
-  | { k: 'crew'; target: number; a: CrewAction };
+  | { k: 'crew'; target: number; a: CrewAction }
+  /** the pilot's current job, shown to the co-pilots */
+  | { k: 'job'; title: string; items: [string, string][]; foot: string };
 
 export type CrewAction = 'gear' | 'flaps' | 'flapsUp' | 'engine' | 'parkBrake';
 const CREW: readonly string[] = ['gear', 'flaps', 'flapsUp', 'engine', 'parkBrake'];
@@ -187,6 +189,14 @@ export function readEvent(v: unknown): RoomEvent | null {
     case 'hit': {
       const part = str(o.part, 24);
       return /^[a-z0-9_]+$/.test(part) ? { k: 'hit', target: Math.round(num(o.target, 0, 255)), part, speed: num(o.speed, 0, 3000) } : null;
+    }
+    case 'job': {
+      const items = Array.isArray(o.items) ? o.items.slice(0, 8).map((it): [string, string] => {
+        const a = Array.isArray(it) ? it : [];
+        const st = ['done', 'active', 'todo', 'failed'].includes(a[1] as string) ? (a[1] as string) : 'todo';
+        return [cleanText(a[0]).slice(0, 70), st];
+      }) : [];
+      return { k: 'job', title: cleanText(o.title).slice(0, 48), items, foot: cleanText(o.foot).slice(0, 48) };
     }
     case 'crew':
       return typeof o.a === 'string' && CREW.includes(o.a) ? { k: 'crew', target: Math.round(num(o.target, 0, 255)), a: o.a as CrewAction } : null;

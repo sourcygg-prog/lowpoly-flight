@@ -2259,3 +2259,53 @@ body.follow-phase .tug-ui {
 body.follow-phase .tug-ui .rel {
   display: none;
 }
+
+/* ---------- multiplayer crew jobs */
+.jobs-btn {
+  display: none !important;
+  position: absolute;
+  right: calc(var(--safe-r) + 16px);
+  top: calc(var(--safe-t) + 70px);
+}
+body.mp-pilot .jobs-btn {
+  display: flex !important;
+}
+.crew-jobs {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, 92vw);
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  background: rgba(14, 16, 19, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  pointer-events: auto;
+  z-index: 30;
+}
+.crew-jobs .cj-h {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--label);
+}
+.crew-jobs .cj-job {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+.crew-jobs .cj-job:hover {
+  border-color: #6fd3ff;
+  background: rgba(111, 211, 255, 0.08);
+}
+.cj-t { font-weight: 700; font-size: 15px; }
+.cj-d { font-size: 12px; color: #b7c0c8; }
+.cj-r { font-family: var(--mono); font-size: 11px; color: #22c55e; }

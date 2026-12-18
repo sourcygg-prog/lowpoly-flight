@@ -1,7 +1,7 @@
 import { approach, clamp } from './math';
 import type { ControlInput } from './FlightPhysics';
 
-export type GameAction = 'flaps' | 'engine' | 'gear' | 'camera' | 'pause' | 'reset' | 'nav' | 'parkBrake' | 'hud' | 'tug';
+export type GameAction = 'flaps' | 'engine' | 'gear' | 'camera' | 'pause' | 'reset' | 'nav' | 'parkBrake' | 'hud' | 'tug' | 'jobs';
 
 const PITCH_DOWN = ['KeyW', 'ArrowUp'];
 const PITCH_UP = ['KeyS', 'ArrowDown'];
@@ -25,6 +25,7 @@ const ACTIONS: Record<string, GameAction> = {
   Escape: 'pause',
   KeyR: 'reset',
   KeyN: 'nav',
+  KeyJ: 'jobs',
 };
 
 const HANDLED = new Set([

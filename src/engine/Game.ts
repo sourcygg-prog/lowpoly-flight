@@ -102,6 +102,10 @@ export class Game {
   private crewOf = -1;
   private crewCockpits = new Map<AcId, Cockpit>();
   private crewKnown = '';
+  /** the pilot's job as last broadcast (when we are co-pilot) */
+  private crewJob: { title: string; items: [string, string][]; foot: string; t: number } | null = null;
+  private jobSendT = 0;
+  private jobsUi: HTMLElement | null = null;
   private crewPrev = { gear: 1, onGround: true, alt: 0 };
   private crewTasks = { flaps: false, gearUp: false, gearDown: false, landed: false };
   private tugUi: HTMLElement | null = null;
@@ -570,6 +574,9 @@ export class Game {
       case 'tug':
         if (this.ground && !this.ground.release()) this.hud.flash('TOW THE AIRCRAFT OUT OF THE STAND FIRST', 'caution', 2.5);
         break;
+      case 'jobs':
+        this.openCrewJobs();
+        break;
       case 'nav': {
         this.navIndex = this.navIndex + 1 >= this.world.airports.length ? -1 : this.navIndex + 1;
         break;
@@ -718,6 +725,16 @@ export class Game {
     }
     document.body.classList.toggle('on-foot', !!this.walker && showPlay);
     if ((this.walker || this.crewOf >= 0) && !this.footUi) this.buildFootUi();
+    if (this.session && !this.jobsBtn) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small primary jobs-btn';
+      b.textContent = 'CREW JOBS (J)';
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', () => this.openCrewJobs());
+      this.ui.appendChild(b);
+      this.jobsBtn = b;
+    }
     document.body.classList.toggle('crew-seat', this.crewOf >= 0 && showPlay);
 
     if (this.replay.active) {
@@ -728,6 +745,7 @@ export class Game {
     const towing = this.ground && this.ground.phase !== 'done';
     document.body.classList.toggle('tug-phase', !!towing && showPlay);
     document.body.classList.toggle('follow-phase', !!this.follow && showPlay && !towing);
+    document.body.classList.toggle('mp-pilot', !!this.session && showPlay && !notPilot && !this.mission && !towing);
     if (this.ground) {
       this.ground.update(dt, input, p, this.paused || !this.started);
       const msg = this.ground.takeMessage();
@@ -1185,12 +1203,19 @@ export class Game {
     if (this.crewOf >= 0) {
       const t = this.crewTasks;
       const st = (done: boolean, active: boolean): 'done' | 'active' | 'todo' => (done ? 'done' : active ? 'active' : 'todo');
-      this.flightUi.setObjectives('CO-PILOT', [
-        { text: 'Set takeoff flaps (F)', state: st(t.flaps, !t.flaps) },
-        { text: 'Positive climb: gear up (G)', state: st(t.gearUp, t.flaps && !t.gearUp) },
-        { text: 'Approach: gear down (G)', state: st(t.gearDown, t.gearUp && !t.gearDown) },
-        { text: 'Land safely', state: st(t.landed, t.gearDown && !t.landed) },
-      ], 'E: LEAVE ON THE GROUND');
+      const crew = [
+        { text: 'Co-pilot: takeoff flaps (F)', state: st(t.flaps, !t.flaps) },
+        { text: 'Co-pilot: positive climb, gear up (G)', state: st(t.gearUp, t.flaps && !t.gearUp) },
+        { text: 'Co-pilot: approach, gear down (G)', state: st(t.gearDown, t.gearUp && !t.gearDown) },
+        { text: 'Co-pilot: land safely', state: st(t.landed, t.gearDown && !t.landed) },
+      ];
+      const job = this.crewJob && performance.now() - this.crewJob.t < 5000 ? this.crewJob : null;
+      if (job) {
+        const items = job.items.map(([text, state]) => ({ text, state: state as 'done' | 'active' | 'todo' | 'failed' }));
+        this.flightUi.setObjectives(job.title.toUpperCase(), [...items, ...crew], job.foot || 'E: LEAVE ON THE GROUND');
+      } else {
+        this.flightUi.setObjectives('CO-PILOT · FREE FLIGHT', crew, 'E: LEAVE ON THE GROUND');
+      }
       return;
     }
     if (this.ground && this.ground.phase !== 'done') {
@@ -1210,6 +1235,11 @@ export class Game {
     const j = ms.job;
     const foot = j.timeLimit > 0 ? `${fmtTime(Math.max(0, j.timeLimit - ms.time))} LEFT · € ${j.reward.toLocaleString('en-US')}` : `${fmtTime(ms.time)} · € ${j.reward.toLocaleString('en-US')}`;
     this.flightUi.setObjectives(j.title.toUpperCase(), ms.objectives(), foot);
+    this.jobSendT -= dt;
+    if (this.session && this.jobSendT <= 0) {
+      this.jobSendT = 1;
+      this.session.sendEvent({ k: 'job', title: j.title, items: ms.objectives().map((o): [string, string] => [o.text, o.state]), foot });
+    }
     // a successful job ends after a short pause on the runway; a crash goes through the crash flow
     if (ms.done && ms.result?.success && !this.resultDlg?.visible) {
       this.missionEndT += dt;
@@ -1237,9 +1267,78 @@ export class Game {
       career.save();
     }
     const after = career.rank;
+    if (this.session) {
+      // multiplayer: no result screen, the crew keeps playing
+      const r = ms.result;
+      this.hud.flash(r.success ? `JOB DONE · +€ ${r.money.toLocaleString('en-US')} · +${r.xp} XP` : `JOB FAILED · ${r.reason}`, r.success ? 'info' : 'warn', 6);
+      if (after > before) window.setTimeout(() => this.hud.flash(`PROMOTED: ${RANKS[after].name}`, 'info', 5), 6500);
+      this.session.sendEvent({ k: 'job', title: r.success ? 'JOB DONE' : 'JOB FAILED', items: [[r.success ? `+€ ${r.money}` : r.reason, r.success ? 'done' : 'failed']], foot: '' });
+      this.mission = null;
+      this.physics.payload = 0;
+      return;
+    }
     this.paused = true;
     this.crashDlg.hide();
     this.resultDlg?.show(ms.result, after > before ? RANKS[after].name : null);
+  }
+
+  /** Multiplayer: pick a job that starts right here; the co-pilots see its steps. */
+  private openCrewJobs(): void {
+    if (!this.session || this.walker || this.crewOf >= 0 || this.mission) return;
+    const p = this.physics;
+    if (!p.onGround || p.vel.length() > 3) {
+      this.hud.flash('JOBS: STOP ON THE GROUND FIRST', 'caution', 2.5);
+      return;
+    }
+    if (!this.career) this.career = new Career(this.world.airports);
+    const here = this.routeAp ?? this.world.nearestAirport(p.pos.x, p.pos.z).id;
+    const jobs = this.career.crewJobs(here, p.cfg.id);
+    this.jobsUi?.remove();
+    const box = document.createElement('div');
+    box.className = 'crew-jobs panel';
+    const h = document.createElement('div');
+    h.className = 'cj-h';
+    h.textContent = `JOBS FROM ${here} · ${p.cfg.short}`;
+    box.appendChild(h);
+    const close = () => {
+      box.remove();
+      this.jobsUi = null;
+    };
+    for (const job of jobs) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cj-job';
+      b.innerHTML = '';
+      const t = document.createElement('span');
+      t.className = 'cj-t';
+      t.textContent = job.title;
+      const d = document.createElement('span');
+      d.className = 'cj-d';
+      d.textContent = job.brief;
+      const r = document.createElement('span');
+      r.className = 'cj-r';
+      r.textContent = `€ ${job.reward.toLocaleString('en-US')} · ${job.distanceKm} KM${job.timeLimit ? ` · ${fmtTime(job.timeLimit)}` : ''}`;
+      b.append(t, d, r);
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', () => {
+        close();
+        this.mission = new Mission(job, this.airport(job.to));
+        this.missionEndT = 0;
+        this.jobSendT = 0;
+        this.physics.payload = job.payload;
+        this.hud.flash(`JOB ACCEPTED · ${job.title.toUpperCase()}`, 'info', 5);
+      });
+      box.appendChild(b);
+    }
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'btn small';
+    x.textContent = 'CLOSE';
+    x.addEventListener('pointerdown', (e) => e.stopPropagation());
+    x.addEventListener('click', close);
+    box.appendChild(x);
+    this.ui.appendChild(box);
+    this.jobsUi = box;
   }
 
   // ------------------------------------------------------------------ on foot / crew
@@ -1254,6 +1353,7 @@ export class Game {
   }
 
   private footUi: HTMLElement | null = null;
+  private jobsBtn: HTMLElement | null = null;
 
   /** USE (E) button, and a walk pad on touch screens. */
   private buildFootUi(): void {
@@ -1757,6 +1857,10 @@ export class Game {
       }
       if (e.k === 'crew') {
         if (e.target === s.me) this.onCrewAction(id, e.a);
+        return;
+      }
+      if (e.k === 'job') {
+        if (id === this.crewOf) this.crewJob = { title: e.title, items: e.items, foot: e.foot, t: performance.now() };
         return;
       }
       this.remote.event(id, e);
