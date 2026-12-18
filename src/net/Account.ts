@@ -226,10 +226,13 @@ export class Account {
     return sha256(utf8ToBytes(`lowpoly-flight/account/v1/${name}/${pin}/x`));
   }
 
+  /** Developers sign in without a code: their key comes from the name alone (pin '' ). */
+  static readonly OPEN = 'open';
+
   static create(name: string, pin: string | null): Account {
     const n = cleanName(name) || 'PILOT';
     const dev = pin !== null && (DEVELOPERS as readonly string[]).includes(n);
-    const sk = dev && pin ? Account.devKey(n, pin) : schnorr.utils.randomPrivateKey();
+    const sk = dev ? Account.devKey(n, pin) : schnorr.utils.randomPrivateKey();
     return new Account(n, dev, sk);
   }
 

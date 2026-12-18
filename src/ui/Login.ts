@@ -27,7 +27,15 @@ export class LoginScreen {
   static async run(parent: HTMLElement): Promise<Account> {
     const saved = Account.restore();
     if (saved) {
-      if (saved.dev) await saved.load(3500);
+      if (!saved.dev) return saved;
+      await saved.load(3500);
+      const open = Account.create(saved.name, Account.OPEN);
+      if (open.pubkey !== saved.pubkey) {
+        // signed in earlier with a PIN: carry that save over to the code-free profile
+        open.remember();
+        open.save(true);
+        return open;
+      }
       return saved;
     }
     const s = new LoginScreen(parent);
@@ -51,7 +59,7 @@ export class LoginScreen {
       el('span', 'av', btn, n[0]);
       el('span', 'nm', btn, n);
       el('span', 'tag', btn, 'DEVELOPER');
-      onTap(btn, () => this.pin(n));
+      onTap(btn, () => void this.enter(n, btn));
     }
     el('div', 'login-or', b, 'OR PLAY AS GUEST');
     const row = el('div', 'login-row', b);
@@ -70,7 +78,7 @@ export class LoginScreen {
         return;
       }
       if ((DEVELOPERS as readonly string[]).includes(v.toUpperCase())) {
-        this.pin(v.toUpperCase());
+        void this.enter(v.toUpperCase(), go);
         return;
       }
       const a = Account.create(v, null);
@@ -83,6 +91,19 @@ export class LoginScreen {
       e.stopPropagation();
     });
   }
+
+  /** Developers: tap and you are in, with the saved game from any device. */
+  private async enter(name: string, btn: HTMLElement): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    toggleClass(btn, 'loading', true);
+    const a = Account.create(name, Account.OPEN);
+    await a.load(4000);
+    a.remember();
+    this.resolve?.(a);
+  }
+
+  private busy = false;
 
   private pin(name: string): void {
     const b = this.body;
